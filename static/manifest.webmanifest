@@ -1,0 +1,21 @@
+{
+  "short_name": "KUMU HUB β",
+  "name": "KUMU HUB β",
+  "description": "KUMU HUB 用のブロックプログラミング（TurboWarp をもとにした改造版）",
+  "icons": [
+    {
+      "src": "images/192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "images/512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "editor",
+  "background_color": "#333333",
+  "display": "standalone",
+  "theme_color": "#333333"
+}

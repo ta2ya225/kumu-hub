@@ -48,7 +48,7 @@
     GOTO_ANGLE: 0x10, ROTATE: 0x11, SET_TORQUE: 0x12, RUN: 0x13, STOP: 0x14, GOTO_ABS: 0x15, MULTI_GOTO: 0x18,
     SET_ACCEL: 0x20, SET_ZERO: 0x21, RESET_FAULT: 0x22, SET_ID: 0x23, READ_STATE: 0x30,
     RESET_YAW: 0x40, MAG_CAL: 0x41,
-    SET_NAME: 0x42, GET_NAME: 0x43, PORT_LED: 0x44, COLOR_CAL: 0x45, COLOR_LEARN: 0x46,   // COLOR_CAL: カラーセンサーの白を合わせる（0.14.0〜）   // PORT_LED: ポートのユニットの LED（0.9.0〜）   // ハブの名前（ファーム 0.7.1〜）
+    SET_NAME: 0x42, GET_NAME: 0x43, PORT_LED: 0x44, COLOR_CAL: 0x45, COLOR_LEARN: 0x46, IR_SEND: 0x47,   // COLOR_CAL: カラーセンサーの白を合わせる（0.14.0〜）   // PORT_LED: ポートのユニットの LED（0.9.0〜）   // ハブの名前（ファーム 0.7.1〜）
     NET_SET_ID: 0x52, NET_START: 0x53, NET_JOIN: 0x54, NET_LEAVE: 0x55, NET_SEND: 0x56,   // 通信ネット（ファーム 0.7.0〜）
     PROG_BEGIN: 0x60, PROG_DATA: 0x61, PROG_END: 0x62, PROG_RUN: 0x63, PROG_STOP: 0x64, PROG_INFO: 0x65 };   // ハブに書き込む（0.8.0〜）
   const ST = { ACCEPTED: 0x01, DONE: 0x02, STATE: 0x03 };
@@ -909,6 +909,17 @@
     senderId() { return net.last.from; }
   }
 
+  // 赤外線の値: "0x45" も "69" も読む
+  const irNum = (v, lo, hi) => { const n = Math.round(Number(String(v).trim())); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo; };
+  const irTimes = v => irNum(v, 1, 10);
+  const irHexBytes = v => {
+    const s = String(v).replace(/0x/gi, ' ').trim();
+    const parts = /[\s,]/.test(s) ? s.split(/[\s,]+/) : (s.match(/../g) || []);
+    const out = [];
+    for (const p of parts) { if (!p) continue; const n = parseInt(p, 16); if (!Number.isFinite(n) || n > 255 || !/^[0-9a-f]+$/i.test(p)) return []; out.push(n); }
+    return out;
+  };
+
   // =========================================================================
   // 「画面・LED」（紫）― 仮
   // =========================================================================
@@ -927,6 +938,13 @@
           { opcode: 'setKeyLed', blockType: Scratch.BlockType.COMMAND, text: '[PORT] のキースイッチのLEDを [COLOR] にする',
             arguments: { PORT: PORT_ARG, COLOR: { type: A.COLOR, defaultValue: '#00ff00' } } },
           { opcode: 'keyLedOff', blockType: Scratch.BlockType.COMMAND, text: '[PORT] のキースイッチのLEDを消す', arguments: { PORT: PORT_ARG } },
+          { blockType: Scratch.BlockType.LABEL, text: '本体の赤外線（リモコン）' },
+          { opcode: 'irNec', blockType: Scratch.BlockType.COMMAND, text: '赤外線 NEC：アドレス [ADDR] コマンド [CMD] を [TIMES] 回送る',
+            arguments: { ADDR: { type: A.STRING, defaultValue: '0x00' }, CMD: { type: A.STRING, defaultValue: '0x45' }, TIMES: { type: A.NUMBER, defaultValue: 1 } } },
+          { opcode: 'irAeha', blockType: Scratch.BlockType.COMMAND, text: '赤外線 家製協：データ [DATA] を [TIMES] 回送る',
+            arguments: { DATA: { type: A.STRING, defaultValue: '02 20 80 00 3D BD' }, TIMES: { type: A.NUMBER, defaultValue: 1 } } },
+          { opcode: 'irSony', blockType: Scratch.BlockType.COMMAND, text: '赤外線 SONY [BITS] ビット：コマンド [CMD] アドレス [ADDR] を [TIMES] 回送る',
+            arguments: { BITS: { type: A.STRING, menu: 'IRBITS', defaultValue: '12' }, CMD: { type: A.STRING, defaultValue: '21' }, ADDR: { type: A.STRING, defaultValue: '1' }, TIMES: { type: A.NUMBER, defaultValue: 3 } } },
           { blockType: Scratch.BlockType.LABEL, text: '本体の画面・LED' },
           NOT_YET_LABEL,
           { opcode: 'showText', blockType: Scratch.BlockType.COMMAND, text: '画面に [TEXT] を表示する',
@@ -945,8 +963,30 @@
           ICON: { acceptReporters: false, items: [{ text: 'にっこり', value: 'smile' }, { text: 'ハート', value: 'heart' },
                                                     { text: '矢印', value: 'arrow' }, { text: 'はてな', value: 'question' }] },
           PORT: PORT_MENU,
+          IRBITS: { acceptReporters: false, items: ['12', '15', '20'] },
         },
       };
+    }
+    // 赤外線: ハブの命令 IR_SEND [形式 1=NEC 2=家製協 3=SONY][回数] + 形式ごとの値（ファーム 0.18.0〜）
+    async _ir(bytes) {
+      const r = await link.send(OP.IR_SEND, bytes);
+      if (r.status === 0x84) console.warn('[KUMU HUB] このハブのファームは赤外線に対応していません（0.18.0 以上が必要）');
+      else if (r.status === 0x87) console.warn('[KUMU HUB] 赤外線: 値の形が違います');
+      else if (r.status === 0x88) console.warn('[KUMU HUB] 赤外線: 送るものが多すぎます（少し待ってから送ってください）');
+    }
+    irNec(args) {
+      const a = irNum(args.ADDR, 0, 0xFFFF), c = irNum(args.CMD, 0, 0xFF);
+      return this._ir([1, irTimes(args.TIMES), a & 0xFF, a >> 8, c]);
+    }
+    irAeha(args) {
+      const d = irHexBytes(args.DATA);
+      if (!d.length || d.length > 32) { console.warn('[KUMU HUB] 赤外線 家製協: データは 16 進で 1〜32 バイト（例 02 20 80 00 3D BD）'); return; }
+      return this._ir([2, irTimes(args.TIMES), ...d]);
+    }
+    irSony(args) {
+      const bits = [12, 15, 20].includes(Number(args.BITS)) ? Number(args.BITS) : 12;
+      const c = irNum(args.CMD, 0, 0x7F), a = irNum(args.ADDR, 0, 0x1FFF);
+      return this._ir([3, irTimes(args.TIMES), bits, c, a & 0xFF, a >> 8]);
     }
     // 色は Scratch の色（"#rrggbb"）。ハブの命令 PORT_LED [ポート][R][G][B]
     async setJoyLed(args) {
@@ -1341,6 +1381,9 @@
     evprimedistance_isJoyDir: { fn: 10, args: ['PORT', 'JDIR'] },
     evprimedistance_whenJoyReleased: { fn: 10, args: ['PORT'], tail: ['center'], edge: true },
     evprimedistance_portDevice: { fn: 61, args: ['PORT'] },
+    evprimedisplay_irNec: { fn: 90, args: ['ADDR', 'CMD', 'TIMES'], cmd: true },
+    evprimedisplay_irAeha: { fn: 91, args: ['DATA', 'TIMES'], cmd: true },
+    evprimedisplay_irSony: { fn: 92, args: ['BITS', 'CMD', 'ADDR', 'TIMES'], cmd: true },
     evprimedisplay_setJoyLed: { fn: 60, args: ['PORT', 'COLOR'], cmd: true },
     evprimedisplay_setKeyLed: { fn: 60, args: ['PORT', 'COLOR'], cmd: true },
     evprimedisplay_keyLedOff: { fn: 60, args: ['PORT'], tail: ['#000000'], cmd: true },

@@ -233,3 +233,25 @@
     color: inherit;
     text-decoration: none;
 }
+
+/* KUMU HUB: 文字ロゴ（仮） */
+.kumu-logo {
+    gap: 0.25rem;
+    padding: 0 0.5rem 0 0.25rem;
+    font-family: "Arial Black", "Arial Rounded MT Bold", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-weight: 900;
+    font-size: 1.2rem;
+    line-height: 1;
+    letter-spacing: 0.04em;
+    cursor: default;
+}
+.kumu-logo-kumu {
+    color: $menu-bar-foreground;
+}
+.kumu-logo-hub {
+    padding: 0.18rem 0.4rem 0.14rem;
+    border-radius: 0.45rem;
+    background-color: $menu-bar-foreground;
+    color: $menu-bar-background;
+    font-size: 0.95rem;
+}

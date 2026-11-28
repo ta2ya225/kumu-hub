@@ -495,6 +495,14 @@ class MenuBar extends React.Component {
             >
                 <div className={styles.mainMenu}>
                     <div className={styles.fileGroup}>
+                        {/* KUMU HUB: 文字ロゴ（正式ロゴができるまでの仮） */}
+                        <div
+                            className={classNames(styles.menuBarItem, styles.kumuLogo)}
+                            aria-label="KUMU HUB"
+                        >
+                            <span className={styles.kumuLogoKumu}>{'KUMU'}</span>
+                            <span className={styles.kumuLogoHub}>{'HUB'}</span>
+                        </div>
                         {this.props.errors.length > 0 && <div>
                             <MenuLabel
                                 open={this.props.errorsMenuOpen}

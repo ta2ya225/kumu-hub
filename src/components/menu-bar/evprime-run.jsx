@@ -8,6 +8,7 @@
 import classNames from 'classnames';
 import PropTypes from 'prop-types';
 import React from 'react';
+import {IS_KUMU_APP, DEVICE_NAME} from '../../lib/evprime';
 
 const POLL_MS = 500;
 
@@ -19,15 +20,35 @@ const kanaMode = () => {
     }
 };
 
+// iPad: ステージ（右側の列）を隠す。隠しているときは「停止」ボタンを出す（ステージの上の赤い停止が見えないため）
+const NO_STAGE_KEY = 'kumuNoStage';
+const readNoStage = () => {
+    try {
+        const v = localStorage.getItem(NO_STAGE_KEY);
+        return v === null ? true : v === '1';   // iPad は最初からステージなし
+    } catch (e) {
+        return true;
+    }
+};
+const applyNoStage = on => {
+    document.body.classList.toggle('kumu-no-stage', on);
+    // ブロックの場所の大きさを測り直させる
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+};
+
 class EVPrimeRunButtons extends React.Component {
     constructor (props) {
         super(props);
-        this.state = {ready: false, connected: false, kana: false, busy: false, progress: 0, done: false};
+        this.state = {ready: false, connected: false, kana: false, busy: false, progress: 0, done: false,
+            noStage: IS_KUMU_APP && readNoStage()};
+        this.handleStop = this.handleStop.bind(this);
+        this.handleToggleStage = this.handleToggleStage.bind(this);
         this.poll = this.poll.bind(this);
         this.handleRun = this.handleRun.bind(this);
         this.handleDownload = this.handleDownload.bind(this);
     }
     componentDidMount () {
+        if (IS_KUMU_APP) applyNoStage(this.state.noStage);
         this.poll();
         this.timer = setInterval(this.poll, POLL_MS);
     }
@@ -46,6 +67,20 @@ class EVPrimeRunButtons extends React.Component {
         const api = window.EVPrime;
         if (api && api.run) api.run();
     }
+    handleStop () {
+        const api = window.EVPrime;
+        if (api && api.stop) api.stop();
+    }
+    handleToggleStage () {
+        const noStage = !this.state.noStage;
+        try {
+            localStorage.setItem(NO_STAGE_KEY, noStage ? '1' : '0');
+        } catch (e) {
+            // 保存できなくても切り替えはする
+        }
+        applyNoStage(noStage);
+        this.setState({noStage});
+    }
     handleDownload () {
         const api = window.EVPrime;
         if (!api || this.state.busy) return;
@@ -56,7 +91,8 @@ class EVPrimeRunButtons extends React.Component {
             return;
         }
         this.setState({busy: true, progress: 0, done: false});
-        api.download(p => this.setState({progress: p}))
+        // プロジェクト名もハブに送る（ハブの「実行」の一覧にこの名前で並ぶ。同じ名前は上書き）
+        api.download(p => this.setState({progress: p}), this.props.projectTitle)
             .then(r => {
                 this.setState({busy: false, done: !!r.ok});
                 if (r.ok) {
@@ -78,35 +114,56 @@ class EVPrimeRunButtons extends React.Component {
         if (!ready) return null;
         let dlText = kana ? 'ハブにかきこむ' : 'ハブに書き込む';
         if (busy) dlText = `${kana ? 'かきこみちゅう' : '書き込み中'} ${Math.round(progress * 100)}%`;
-        else if (done) dlText = kana ? 'かきこみました ✓' : '書き込みました ✓';
+        else if (done) dlText = kana ? (IS_KUMU_APP ? 'かきこみました' : 'かきこみました ✓') : (IS_KUMU_APP ? '書き込みました' : '書き込みました ✓');
         return (
             <React.Fragment>
                 <div
                     className={classNames(this.props.className)}
                     onClick={this.handleRun}
-                    title={kana ? 'PCで プログラムを うごかす' : 'PC でプログラムを動かす（緑の旗と同じ）'}
+                    title={kana ? `${DEVICE_NAME}で プログラムを うごかす` : `${DEVICE_NAME} でプログラムを動かす（緑の旗と同じ）`}
                 >
-                    <span style={{marginRight: '0.3rem'}}>{'▶'}</span>
+                    {IS_KUMU_APP ? null : <span style={{marginRight: '0.3rem'}}>{'▶'}</span>}
                     <span>{kana ? 'じっこう' : '実行'}</span>
                 </div>
+                {IS_KUMU_APP && this.state.noStage ? (
+                    <div
+                        className={classNames(this.props.className)}
+                        onClick={this.handleStop}
+                        title={kana ? 'プログラムを とめる' : 'プログラムを止める（赤い停止と同じ）'}
+                    >
+                        <span>{kana ? 'ていし' : '停止'}</span>
+                    </div>
+                ) : null}
                 <div
                     className={classNames(this.props.className)}
                     onClick={this.handleDownload}
                     style={{opacity: connected ? 1 : 0.55}}
                     title={kana ?
-                        'ハブに かきこんで、PCなしで うごかす（ハブの ボタンを ながおしで スタート・ストップ）' :
-                        'ハブに書き込んで、PC なしで動かす（ハブのボタン長押しで開始・停止）'}
+                        `ハブに かきこんで、${DEVICE_NAME}なしで うごかす（ハブの ボタンを ながおしで スタート・ストップ）` :
+                        `ハブに書き込んで、${DEVICE_NAME} なしで動かす（ハブのボタン長押しで開始・停止）`}
                 >
-                    <span style={{marginRight: '0.3rem'}}>{'⬇'}</span>
+                    {IS_KUMU_APP ? null : <span style={{marginRight: '0.3rem'}}>{'⬇'}</span>}
                     <span>{dlText}</span>
                 </div>
+                {IS_KUMU_APP ? (
+                    <div
+                        className={classNames(this.props.className)}
+                        onClick={this.handleToggleStage}
+                        title={kana ? 'ステージを だす・かくす' : 'ステージを出す・隠す'}
+                    >
+                        <span>{this.state.noStage ?
+                            (kana ? 'ステージを だす' : 'ステージを出す') :
+                            (kana ? 'ステージを かくす' : 'ステージを隠す')}</span>
+                    </div>
+                ) : null}
             </React.Fragment>
         );
     }
 }
 
 EVPrimeRunButtons.propTypes = {
-    className: PropTypes.string
+    className: PropTypes.string,
+    projectTitle: PropTypes.string
 };
 
 export default EVPrimeRunButtons;

@@ -938,6 +938,7 @@ class MenuBar extends React.Component {
                         {/* KUMU HUB: 実行 / ハブに書き込む（対比を見せるため並べる） */}
                         <EVPrimeRunButtons
                             className={classNames(styles.menuBarItem, styles.hoverable)}
+                            projectTitle={this.props.projectTitle}
                         />
                         {/* KUMU HUB: 漢字 / ひらがな */}
                         <EVPrimeKanaToggle

@@ -1,4 +1,5 @@
 import keyMirror from 'keymirror';
+import {IS_KUMU_APP} from './evprime';
 
 /**
  * Names for each state of the stage size toggle
@@ -45,12 +46,15 @@ const FIXED_WIDTH = 480;
  */
 const UNCONSTRAINED_NON_STAGE_WIDTH = 1096 - FIXED_WIDTH;
 
+// iPad の「小さいステージ」はさらに細く（PC は 240px のまま）
+const SMALL_STAGE_RATIO = IS_KUMU_APP ? 0.4 : 0.5;
+
 const STAGE_DISPLAY_SCALE_METADATA = {
     [STAGE_DISPLAY_SIZES.large]: {
         width: FIXED_WIDTH
     },
     [STAGE_DISPLAY_SIZES.small]: {
-        width: FIXED_WIDTH * 0.5
+        width: FIXED_WIDTH * SMALL_STAGE_RATIO
     },
     [STAGE_DISPLAY_SIZES.constrained]: {
         scale: 0.85

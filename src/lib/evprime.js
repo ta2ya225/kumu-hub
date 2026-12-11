@@ -21,6 +21,18 @@ export const EVPRIME_SENSOR_ID = EVPRIME_EXTENSION_ID;
 export const EVPRIME_COMM_ID = 'evprimecomm';
 export const EVPRIME_BUTTON_ID = 'evprimebutton';
 
+// iPad アプリ（WKWebView、kumu://app/）で開いているとき true。表示の「PC」を「iPad」にする・絵文字を出さない
+// PC で iPad の見た目を確かめるときは localStorage.kumuIpad = '1'（URL の ? は読み込みの途中で消えるので使えない）
+const forceIpad = () => {
+    try {
+        return localStorage.getItem('kumuIpad') === '1';
+    } catch (e) {
+        return false;
+    }
+};
+export const IS_KUMU_APP = typeof location !== 'undefined' && (location.protocol === 'kumu:' || forceIpad());
+export const DEVICE_NAME = IS_KUMU_APP ? 'iPad' : 'PC';
+
 const EVPRIME_EXTENSION_PATH = 'evprime/evprime-sensor.js';
 
 /**
@@ -37,7 +49,9 @@ export const getEvPrimeExtensionURL = () => (
 export const isEvPrimeExtensionURL = url => {
     try {
         const parsed = new URL(url, location.href);
-        return parsed.origin === location.origin &&
+        // origin ではなく protocol + host で比べる（iPad アプリの kumu://app/ は URL の origin が "null" になり、
+        // location.origin と合わず、拡張が信頼されずに読み込まれなかったため）
+        return parsed.protocol === location.protocol && parsed.host === location.host &&
             parsed.pathname.endsWith(`/${EVPRIME_EXTENSION_PATH}`);
     } catch (e) {
         return false;
@@ -49,6 +63,14 @@ export const isEvPrimeExtensionURL = url => {
  * @param {VirtualMachine} vm Scratch VM
  */
 export const installEvPrime = vm => {
+    // scratch-vm は http/https/data/file の URL しか拡張として受け付けない。
+    // iPad アプリ（kumu://app/）でも同梱の KUMU HUB 拡張だけは通す
+    const em = vm.extensionManager;
+    if (!em._evprimeUrlPatched) {
+        const isValid = em._isValidExtensionURL.bind(em);
+        em._isValidExtensionURL = url => isValid(url) || isEvPrimeExtensionURL(url);
+        em._evprimeUrlPatched = true;
+    }
     let loading = null;
     const ensureLoaded = () => {
         if (loading || vm.extensionManager.isExtensionLoaded(EVPRIME_EXTENSION_ID)) return;

@@ -2,7 +2,7 @@ import LazyScratchBlocks from './tw-lazy-scratch-blocks';
 import {defaultBlockColors} from './themes';
 import {
     EVPRIME_BUTTON_ID, EVPRIME_COMM_ID, EVPRIME_DC_ID, EVPRIME_DISPLAY_ID, EVPRIME_DRIVE_ID, EVPRIME_HUB_ID,
-    EVPRIME_MOTOR_ID, EVPRIME_SENSOR_ID, EVPRIME_SOUND_ID
+    EVPRIME_MOTOR_ID, EVPRIME_SENSOR_ID, EVPRIME_SOUND_ID, DEVICE_NAME
 } from './evprime';
 
 const categorySeparator = '<sep gap="36"/>';
@@ -25,7 +25,7 @@ const motion = function (isInitialSetup, isStage, targetId, colors) {
     // Note: the category's secondaryColour matches up with the blocks' tertiary color, both used for border color.
     return `
     <category
-        name="%{BKY_CATEGORY_MOTION} (PC)"
+        name="%{BKY_CATEGORY_MOTION} (${DEVICE_NAME})"
         id="motion" colour="${colors.primary}" secondaryColour="${colors.tertiary}">
         ${isStage ? `
         <label text="${stageSelected}"></label>
@@ -172,7 +172,7 @@ const looks = function (isInitialSetup, isStage, targetId, costumeName, backdrop
     // Note: the category's secondaryColour matches up with the blocks' tertiary color, both used for border color.
     return `
     <category
-        name="%{BKY_CATEGORY_LOOKS} (PC)"
+        name="%{BKY_CATEGORY_LOOKS} (${DEVICE_NAME})"
         id="looks" colour="${colors.primary}" secondaryColour="${colors.tertiary}">
         ${isStage ? '' : `
         <block type="looks_sayforsecs">
@@ -310,7 +310,7 @@ const sound = function (isInitialSetup, isStage, targetId, soundName, colors) {
     // Note: the category's secondaryColour matches up with the blocks' tertiary color, both used for border color.
     return `
     <category
-        name="%{BKY_CATEGORY_SOUND} (PC)"
+        name="%{BKY_CATEGORY_SOUND} (${DEVICE_NAME})"
         id="sound" colour="${colors.primary}" secondaryColour="${colors.tertiary}">
         <block id="${targetId}_sound_playuntildone" type="sound_playuntildone">
             <value name="SOUND_MENU">
@@ -462,7 +462,7 @@ const sensing = function (isInitialSetup, isStage, targetId, colors) {
     // Note: the category's secondaryColour matches up with the blocks' tertiary color, both used for border color.
     return `
     <category
-        name="%{BKY_CATEGORY_SENSING} (PC)"
+        name="%{BKY_CATEGORY_SENSING} (${DEVICE_NAME})"
         id="sensing"
         colour="${colors.primary}"
         secondaryColour="${colors.tertiary}">

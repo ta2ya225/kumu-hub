@@ -4,11 +4,11 @@
  *   KUMU HUB（グレー）   id evprimehub      : 接続している・緊急停止・初期設定など（接続・切断は上の帯のボタン）
  *   サーボモーター（青） id evprime         : サーボ 1 台ずつ（1010 の「KUMU HUB サーボ」と同じ。id も同じ）
  *   サーボ走行（ピンク） id evprimedrive    : 2 台のサーボを左右ペアで動かす（1010 の「KUMU HUB 左右ペア」と同じ）
- *   DCモーター（ティール）id evprimedc     : ★仮（DC1 番・DC2 番。左右ペアとブレーキあり）
- *   画面・LED（紫）      id evprimedisplay  : ★仮（まだ何も送らない）
- *   音（マゼンタ）       id evprimesound    : ★仮
+ *   DCモーター（ティール）id evprimedc     : DC1 番・DC2 番。左右ペアとブレーキあり（ファーム 0.20.0〜）
+ *   画面・LED（紫）      id evprimedisplay  : 本体の画面（文字・グラフ・メーター・顔）と LED（ファーム 0.20.0〜）
+ *   音（マゼンタ）       id evprimesound    : 本体のスピーカー。ビープ音・効果音・音量（ファーム 0.20.0〜）
  *   センサー（水色）     id evprimedistance : 距離・モーション・方位（AtomS3R）、カラーセンサー（1010 の XIAO 版ボード）
- *   ボタン（青紫）       id evprimebutton   : ★仮（本体のボタン。押された・離された・長押し）
+ *   ボタン（青紫）       id evprimebutton   : 本体の十字・中央ボタン。押された・離された・長押し（ファーム 0.20.0〜）
  *   ハブ通信（黄緑）     id evprimecomm     : ★仮（SPIKE の「ハブとハブの通信」と同じ 3 ブロック）
  *
  * モーター・移動・緊急停止・カラーセンサーは 1010_EV Prime（仮）/scratch/evprime-extension.js から移植。
@@ -48,14 +48,16 @@
     GOTO_ANGLE: 0x10, ROTATE: 0x11, SET_TORQUE: 0x12, RUN: 0x13, STOP: 0x14, GOTO_ABS: 0x15, MULTI_GOTO: 0x18,
     SET_ACCEL: 0x20, SET_ZERO: 0x21, RESET_FAULT: 0x22, SET_ID: 0x23, READ_STATE: 0x30,
     RESET_YAW: 0x40, MAG_CAL: 0x41,
-    SET_NAME: 0x42, GET_NAME: 0x43, PORT_LED: 0x44, COLOR_CAL: 0x45, COLOR_LEARN: 0x46, IR_SEND: 0x47,   // COLOR_CAL: カラーセンサーの白を合わせる（0.14.0〜）   // PORT_LED: ポートのユニットの LED（0.9.0〜）   // ハブの名前（ファーム 0.7.1〜）
+    SET_NAME: 0x42, GET_NAME: 0x43, PORT_LED: 0x44, COLOR_CAL: 0x45, COLOR_LEARN: 0x46, IR_SEND: 0x47, SCREEN: 0x48, DC: 0x49, SOUND: 0x4A, PORT_USE: 0x4B,   // COLOR_CAL: カラーセンサーの白を合わせる（0.14.0〜）   // PORT_LED: ポートのユニットの LED（0.9.0〜）   // ハブの名前（ファーム 0.7.1〜）
     NET_SET_ID: 0x52, NET_START: 0x53, NET_JOIN: 0x54, NET_LEAVE: 0x55, NET_SEND: 0x56,   // 通信ネット（ファーム 0.7.0〜）
     PROG_BEGIN: 0x60, PROG_DATA: 0x61, PROG_END: 0x62, PROG_RUN: 0x63, PROG_STOP: 0x64, PROG_INFO: 0x65 };   // ハブに書き込む（0.8.0〜）
   const ST = { ACCEPTED: 0x01, DONE: 0x02, STATE: 0x03 };
+  // ポート A〜D をどの種類で使うか（ハブは自動で見分けない。ブロックが使った種類をハブに知らせる、ファーム 0.20.3〜）
+  const USE = { KEY: 1, DIST: 2, COLOR: 3, JOY: 4, ENV: 5 };
   const STATE = { IDLE: 1, HOLD: 2, MOVING: 3, FAULT_STALL: 6, FAULT_COMM: 7, FAULT_TEMP: 8 };
   const FAULT_NAME = { 6: '挟み込み', 7: '通信不能', 8: '過熱' };
   const STOP_MODE = { hold: 0, brake: 1, coast: 2 };
-  const ACCEL = { low: 4, mid: 10, high: 30 };   // 加速度レジスタ（100 step/s^2 単位）
+  const ACCEL = { low: 4, mid: 10, high: 30, max: 0 };   // max = 0: 制限なし（0.20.6〜）   // 加速度レジスタ（100 step/s^2 単位）
   const DEV_TYPE_SERVO = 0x01;
   const DEV_TYPE_COLOR = 0x10;
   const DEV_TYPE_DISTANCE = 0x11;
@@ -66,6 +68,7 @@
   const DEV_TYPE_PROG = 0x16;
   const DEV_TYPE_KEY = 0x17;
   const DEV_TYPE_ENV = 0x18;
+  const DEV_TYPE_BUTTONS = 0x1A;   // 本体のボタン: [押しているボタン bit0 上 bit1 左 bit2 右 bit3 下 bit4 中央][押された回数 × 5]（0.20.0〜）
   const DEV_TYPE_NFC = 0x19;    // NFC: [かざしている][種類 'A'/'F'][かざした回数][ID の長さ][ID …]
   const NFC_HAT_MS = 150;    // 温湿度（Unit ENV）: [温度 i16 0.1℃][湿度 u16 0.1%][型]    // キースイッチ（Unit Key）: [押している][押した回数]
   const KEY_HAT_MS = 150;       // 「押されたとき」: 押した回数が変わってからこの時間は真（短い押しも拾う）   // 書き込んだプログラムが動いているか
@@ -110,6 +113,7 @@
       this.faultLatch = new Map();     // id → status（自発エラー通知を受けた）
       // ポートにつなぐセンサー。TLV の id = 0xA0 + ポート（0 = AtomS3R 本体、1〜4 = 拡張ボードの A〜D。古いファームの 102 / 105 などは本体）
       this.ports = [0, 1, 2, 3, 4].map(() => ({ color: null, dist: null, joy: null, key: null, env: null, nfc: null }));   // 0 = AtomS3R 本体、1〜4 = A〜D
+      this.portUse = [0, 0, 0, 0, 0];  // ハブに知らせた使い方（USE.*）
       this.imu = null;                 // {pitch, roll, yaw, orient, at}
       this.compass = null;             // {heading, calibrated, calibrating, at}
       this.net = null;                 // {id, nets: Map(ハッシュ → {state, count, dup}), at}
@@ -138,6 +142,7 @@
         await c.startNotifications(); c.addEventListener('characteristicvaluechanged', h);
       }
       this.device = device;
+      this.portUse = [0, 0, 0, 0, 0];
       this._startKeepalive();
       const info = await this.send(OP.GET_INFO);
       const p = info.payload;
@@ -155,6 +160,13 @@
       this.cmd = null; this.device = null;
       this.servos.clear(); this.faultLatch.clear(); for (const p of this.ports) { p.color = null; p.dist = null; p.joy = null; p.key = null; p.env = null; p.nfc = null; }
       this.imu = null; this.compass = null; this.gestCount = null; this.net = null; this.hubRunning = false;
+      this.portUse = [0, 0, 0, 0, 0];
+    }
+    // ポート A〜D（1〜4）をこの種類で使う、とハブに知らせる（変わったときだけ）。ハブはそれから読み始めるので、最初の 1 回は値がないことがある
+    use(p, kind) {
+      if (!(p >= 1 && p <= 4) || !this.connected || this.portUse[p] === kind) return;
+      this.portUse[p] = kind;
+      this.send(OP.PORT_USE, [p, kind]).catch(() => { this.portUse[p] = 0; });
     }
     _startKeepalive() {
       this._stopKeepalive();
@@ -186,10 +198,10 @@
       const seq = d[0], status = d[1], payload = d.subarray(2);
       if ((status === 0x81 || status === 0x82 || status === 0x83) && payload.length >= 1) {
         this.faultLatch.set(payload[0], status);
-        console.warn(`[KUMU HUB] サーボID ${payload[0]} 番が緊急停止しました（${FAULT_NAME[status - 0x80 + 5]}）。緑の旗を押し直すか「復帰する」ブロックで解除してください`);
+        console.warn(`[KUMU HUB] サーボID ${payload[0]} 番が止まりました（${FAULT_NAME[status - 0x80 + 5]}）。挟み込みなら 3 秒で自動で戻り、次のブロックへ進みます（制限解除モードと過熱は、緑の旗を押し直すか「復帰する」ブロックで解除）`);
       }
       if (status === 0x85 && payload.length >= 1) console.warn(`[KUMU HUB] サーボID ${payload[0]} 番は緊急停止中のため動かせません。緑の旗を押し直すか「復帰する」ブロックで解除してください`);
-      if (status === 0x86) console.warn('[KUMU HUB] 短時間に 3 回緊急停止したため安全ラッチがかかりました。ボードの電源を入れ直してください');
+      if (status === 0x86) console.warn('[KUMU HUB] 短時間に 5 回緊急停止したため安全ラッチがかかりました。ボードの電源を入れ直してください');
       if (status === 0x11 && payload.length >= 7) { if (this.onNet) this.onNet(payload); return; }   // 通信ネットで受け取った
       if (status === 0x04 && payload.length >= 1) console.log(`[KUMU HUB] サーボID ${payload[0]} 番が接続されました`);
       if (status === 0x05 && payload.length >= 1) { console.log(`[KUMU HUB] サーボID ${payload[0]} 番が外されました`); this.servos.delete(payload[0]); this.faultLatch.delete(payload[0]); }
@@ -242,6 +254,17 @@
           const id = [...d.subarray(i + 7, i + 7 + n)].map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('');
           const touchAt = P.nfc && P.nfc.count !== cnt ? now : (P.nfc ? P.nfc.touchAt : 0);
           P.nfc = { card: !!d[i + 3], kind: String.fromCharCode(d[i + 4] || 45), count: cnt, id, touchAt, at: now };
+        } else if (type === DEV_TYPE_BUTTONS && len >= 6) {
+          const prev = this.buttons, down = d[i + 3];
+          const downAt = prev ? prev.downAt.slice() : [0, 0, 0, 0, 0];
+          const count = [...d.subarray(i + 4, i + 9)];
+          for (let k = 0; k < 5; k++) {
+            // 押し始め（短い押しで「押している」を見逃しても、回数が増えたら押されたとみなす）
+            if ((down & (1 << k)) && !(prev && (prev.down & (1 << k)))) downAt[k] = now;
+          }
+          const tapAt = prev ? prev.tapAt.slice() : [0, 0, 0, 0, 0];
+          if (prev) for (let k = 0; k < 5; k++) if (count[k] !== prev.count[k]) tapAt[k] = now;
+          this.buttons = { down, count, downAt, tapAt, at: now };
         } else if (type === DEV_TYPE_PROG && len >= 1) {
           this.hubRunning = !!d[i + 3];
         } else if (type === DEV_TYPE_NET && len >= 2) {
@@ -267,14 +290,14 @@
       const latched = this.faultLatch.get(id);
       return FAULT_NAME[st] || (latched ? FAULT_NAME[latched - 0x80 + 5] : '') || '';
     }
-    distance(p = 0) { return fresh(this.ports[p].dist, 1500); }   // 1.5 秒更新がなければ未接続扱い
+    distance(p = 0) { this.use(p, USE.DIST); return fresh(this.ports[p].dist, 1500); }   // 1.5 秒更新がなければ未接続扱い
     motion() { return fresh(this.imu, 1500); }
     heading() { return fresh(this.compass, 1500); }
-    colorState(p = 0) { return fresh(this.ports[p].color, 1500); }
-    joystick(p = 0) { return fresh(this.ports[p].joy, 1500); }
-    keyState(p = 0) { return fresh(this.ports[p].key, 1500); }
+    colorState(p = 0) { this.use(p, USE.COLOR); return fresh(this.ports[p].color, 1500); }
+    joystick(p = 0) { this.use(p, USE.JOY); return fresh(this.ports[p].joy, 1500); }
+    keyState(p = 0) { this.use(p, USE.KEY); return fresh(this.ports[p].key, 1500); }
     nfcState(p = 0) { return fresh(this.ports[p].nfc, 1500); }
-    envState(p = 0) { return fresh(this.ports[p].env, 2500); }   // 0.5 秒ごとに測る
+    envState(p = 0) { this.use(p, USE.ENV); return fresh(this.ports[p].env, 2500); }   // 0.5 秒ごとに測る
   }
   const link = new Link();
 
@@ -303,7 +326,7 @@
   const ID_MENU = { acceptReporters: true, items: 'idMenu' };
   const UNIT_MENU = { acceptReporters: false, items: [{ text: '回転', value: 'rotations' }, { text: '度', value: 'degrees' }, { text: '秒', value: 'seconds' }] };
   const STOPMODE_MENU = { acceptReporters: false, items: [{ text: 'ブレーキ', value: 'brake' }, { text: '惰性回転', value: 'coast' }, { text: '位置を維持', value: 'hold' }] };
-  const ACCEL_MENU = { acceptReporters: false, items: [{ text: '低', value: 'low' }, { text: '中', value: 'mid' }, { text: '高', value: 'high' }] };
+  const ACCEL_MENU = { acceptReporters: false, items: [{ text: '低', value: 'low' }, { text: '中', value: 'mid' }, { text: '高', value: 'high' }, { text: '最大', value: 'max' }] };
 
   // ---- 共通動作 ----
   async function rotateBy(id, deg, pct) {
@@ -316,10 +339,49 @@
     if (gen !== runGen) return;   // 停止ボタンで打ち切られた（STOP_ALL 済み）
     await Promise.all(ids.map(id => link.send(OP.STOP, [...i8(id), ...i8(stopModeOf(id))])));
   }
+  // エディタで実行中か（緑の旗・「実行」で true、停止・ハブへの書き込みで false）。ハットはこの間だけ反応する
+  let pcSession = false;
+  // 緑の旗・「実行」: エディタで実行中にして、ハブも「実行中」の画面・LED にする。
+  // （前は Scratch のスレッドが動き始めたとき＝PROJECT_RUN_START で送っていたが、出ないことがあり、
+  //   ハブの画面・LED が変わらずサーボだけ動いていた。ブロックを押しただけのときは実行中にしない＝SPIKE と同じ）
+  runtime.on('PROJECT_START', () => { pcSession = true; if (link.connected) { link.send(OP.SCREEN, [SCR.PC_RUN]); announcePortUse(); } });
+  // 旗を押したとき: プロジェクトのブロックが A〜D をどの種類で使っているか、先にハブに知らせる（最初の値が空にならないように）
+  function useKindOf(name) {
+    if (/key|limit/i.test(name)) return USE.KEY;
+    if (/joy/i.test(name)) return USE.JOY;
+    if (/env/i.test(name)) return USE.ENV;
+    if (/color|reflect|rawValue/i.test(name)) return USE.COLOR;
+    if (/distance|detected|sensorConnected/i.test(name)) return USE.DIST;
+    return 0;
+  }
+  function announcePortUse() {
+    try {
+      for (const t of runtime.targets) {
+        const all = t.blocks && t.blocks._blocks; if (!all) continue;
+        for (const id in all) {
+          const b = all[id], m = /^evprimedistance_(.+)$/.exec(b.opcode || '');
+          if (!m) continue;
+          const kind = useKindOf(m[1]); if (!kind) continue;
+          let v = b.fields && b.fields.PORT && b.fields.PORT.value;
+          const inp = b.inputs && b.inputs.PORT;
+          if (v === undefined && inp && all[inp.shadow || inp.block]) {
+            const f = all[inp.shadow || inp.block].fields || {}; const k = Object.keys(f)[0]; if (k) v = f[k].value;
+          }
+          if (v !== undefined) link.use(portIndex(v), kind);
+        }
+      }
+    } catch (e) { /* 調べられなくても、ブロックが読むときに知らせる */ }
+  }
   function stopAll() {
+    pcSession = false;
     runGen++;
     link.abortAll();
+    if (link.connected) link.send(OP.PROG_STOP);   // 停止はいつでも、ハブに書き込んだプログラムも止める
     link.send(OP.STOP_ALL);
+    if (link.connected) link.send(OP.SCREEN, [0]);   // 画面・LED をいつもの表示に（ハブは STOP_ALL で DC も止める）
+    dc.speed = [75, 75]; dc.dir = [0, 0]; dc.pct = [0, 0]; dc.brake = 3;
+    snd.volume = 100;   // ハブは STOP_ALL で音も止めて音量を戻す
+    scrLast.clear();
   }
   runtime.on('PROJECT_STOP_ALL', stopAll);
 
@@ -360,7 +422,7 @@
     try { return !!(Scratch.vm && Scratch.vm.getLocale && Scratch.vm.getLocale() === 'ja-Hira'); } catch (e) { return false; }
   }
   // 文字全体で決まるもの（1 文字だけのメニューなど）
-  const KANA_EXACT = { '低': 'ひくい', '中': 'ふつう', '高': 'たかい', '音': 'おと', '度': 'ど' };
+  const KANA_EXACT = { '低': 'ひくい', '中': 'ふつう', '高': 'たかい', '音': 'おと', '度': 'ど', '小': 'しょう', '大': 'だい', '特大': 'とくだい' };
   // 単語の置き換え（長いものから先に当てる）
   const KANA_WORDS = {
     '準備中': 'じゅんびちゅう', '動': 'うご', '接続': 'せつぞく', '温湿度': 'おんしつど', '青緑': 'あおみどり', '灰色': 'はいいろ', '覚': 'おぼ', '力': 'ちから', '抜': 'ぬ', '今': 'いま', '合': 'あ', '紙': 'かみ', '気圧': 'きあつ', '温度': 'おんど', '湿度': 'しつど', '開始': 'かいし', '解除': 'かいじょ', '台数': 'だいすう', '全体': 'ぜんたい', '緊急停止': 'きんきゅうていし', '番': 'ばん',
@@ -379,6 +441,9 @@
     '近': 'ちか', '遠': 'とお', '赤': 'あか', '緑': 'みどり', '青': 'あお', '黄': 'き', '水色': 'みずいろ', '紫': 'むらさき',
     '白': 'しろ', '黒': 'くろ', '北東': 'ほくとう', '南東': 'なんとう', '南西': 'なんせい', '北西': 'ほくせい',
     '北': 'きた', '東': 'ひがし', '南': 'みなみ', '西': 'にし',
+    '効果': 'こうか', '決定': 'けってい', '起動': 'きどう', '注意': 'ちゅうい',
+    '背景': 'はいけい', '文字': 'もじ', '行目': 'ぎょうめ', '全部': 'ぜんぶ', '大': 'おお', '中央': 'ちゅうおう', '範囲': 'はんい',
+    '足': 'た', '真': 'ま', '中': 'なか', '顔': 'かお', '目': 'め', '光': 'ひか', '方': 'かた',
   };
   const KANA_RE = new RegExp(Object.keys(KANA_WORDS).sort((a, b) => b.length - a.length).join('|'), 'g');
   function toKana(s) {
@@ -405,11 +470,13 @@
   }
   function register(ext) {
     const getInfo = ext.getInfo.bind(ext);
-    // ハブで書き込んだプログラムが動いている間は、エディタ側の「〜とき」（ハット）を反応させない（両方が動くのを防ぐ）
+    // エディタ側の「〜とき」（ハット）は、エディタで実行している間（緑の旗・「実行」から停止まで）だけ反応させる。
+    // ハブで書き込んだプログラムが動いている間や、ハブのメニューをボタンで操作しているときに、
+    // エディタのプログラムまで動いてしまうのを防ぐ（2026-12-04 iPad で確認した不具合）
     for (const b of getInfo().blocks) {
       if (!b || b.blockType !== Scratch.BlockType.HAT || typeof ext[b.opcode] !== 'function') continue;
       const f = ext[b.opcode].bind(ext);
-      ext[b.opcode] = args => (link.hubRunning ? false : f(args));
+      ext[b.opcode] = args => ((link.hubRunning || !pcSession) ? false : f(args));
     }
     ext.getInfo = () => (isKana() ? kanaInfo(getInfo()) : getInfo());
     Scratch.extensions.register(ext);
@@ -442,9 +509,10 @@
           { opcode: 'setId', blockType: Scratch.BlockType.COMMAND, text: '接続されているサーボの ID を [NEWID] にする（1 台だけつなぐ）',
             arguments: { NEWID: { type: A.NUMBER, defaultValue: 2 } } },
           { opcode: 'connectedIds', blockType: Scratch.BlockType.REPORTER, text: '接続されているサーボの ID' },
-          // 0 点合わせ: 力を抜いてホーンを手で合わせてから押す。HD-1910 はサーボ本体に保存（どのハブでも同じ 0°）
-          { opcode: 'setZeroHere', blockType: Scratch.BlockType.COMMAND, text: 'サーボID [ID] 番の今の向きを 0 度として覚える', arguments: { ID: ID_ARG } },
-          { opcode: 'relaxServo', blockType: Scratch.BlockType.COMMAND, text: 'サーボID [ID] 番の力を抜く（手で回せる）', arguments: { ID: ID_ARG } },
+          // 0 点合わせ: ハブの画面でやる（12/04 ユーザー）。保存したプロジェクトのため残すが、パレットには出さない
+          { opcode: 'setZeroHere', hideFromPalette: true, blockType: Scratch.BlockType.COMMAND, text: 'サーボID [ID] 番の今の向きを 0 度として覚える', arguments: { ID: ID_ARG } },
+          // 力を抜く: プログラムを止めると全部脱力になるので要らない（12/04 ユーザー「邪魔」）。保存したプロジェクトのため隠して残す
+          { opcode: 'relaxServo', hideFromPalette: true, blockType: Scratch.BlockType.COMMAND, text: 'サーボID [ID] 番の力を抜く（手で回せる）', arguments: { ID: ID_ARG } },
         ],
         menus: { ID: ID_MENU },
       };
@@ -710,6 +778,9 @@
   // =========================================================================
   const DC_PORT_ARG = { type: A.STRING, menu: 'PORT', defaultValue: '1' };
   const DC_STOP_ARG = { type: A.STRING, menu: 'STOP', defaultValue: 'brake' };
+  // パソコンで動かすときの DC の様子（止めるボタンで戻す）
+  const dc = { speed: [75, 75], dir: [0, 0], pct: [0, 0], brake: 3 };
+  const dcMask = p => { const n = Math.round(Scratch.Cast.toNumber(p)); return n === 2 ? 2 : n === 1 ? 1 : 3; };
   class EVPrimeDC {
     getInfo() {
       return {
@@ -717,7 +788,6 @@
         name: 'DCモーター',
         color1: '#00A99D', color2: '#00968B', color3: '#007F76',
         blocks: [
-          NOT_YET_LABEL,
           { opcode: 'runFor', blockType: Scratch.BlockType.COMMAND, text: 'DC [PORT] 番を [DIR] に [SEC] 秒動かす',
             arguments: { PORT: DC_PORT_ARG, DIR: { type: A.STRING, menu: 'DIR', defaultValue: 'fwd' }, SEC: { type: A.NUMBER, defaultValue: 1 } } },
           { opcode: 'start', blockType: Scratch.BlockType.COMMAND, text: 'DC [PORT] 番を [DIR] に動かす',
@@ -741,20 +811,67 @@
         },
       };
     }
-    runFor() { notYet('DCモーターを動かす'); }
-    start() { notYet('DCモーターを動かす'); }
-    stop() { notYet('DCモーターを止める'); }
-    setPower() { notYet('DCモーターのスピード'); }
-    power() { return 0; }
-    startPair() { notYet('DCモーターを左右ペアで動かす'); }
-    runPairFor() { notYet('DCモーターを左右ペアで動かす'); }
-    stopPair() { notYet('DCモーターを止める'); }
+    // ハブの命令 DC [どれ bit0 DC1 bit1 DC2][DC1 %][DC2 %][ブレーキ bit0 DC1 bit1 DC2]（ファーム 0.20.0〜）
+    // スピードの設定と向きはここで覚える（ハブに書き込んだときはハブが覚える）
+    async _out(mask) {
+      const r = await link.send(OP.DC, [mask, dc.pct[0] & 0xFF, dc.pct[1] & 0xFF, dc.brake]);
+      if (r.status === 0x84) console.warn('[KUMU HUB] このハブのファームは DC モーターに対応していません（0.20.0 以上が必要）');
+    }
+    _run(mask, fwd) {
+      for (let m = 0; m < 2; m++) if (mask & (1 << m)) { dc.dir[m] = fwd ? 1 : -1; dc.pct[m] = dc.dir[m] * dc.speed[m]; }
+      return this._out(mask);
+    }
+    _stop(mask, mode) {
+      for (let m = 0; m < 2; m++) if (mask & (1 << m)) {
+        dc.dir[m] = 0; dc.pct[m] = 0;
+        if (mode === 'coast') dc.brake &= ~(1 << m); else dc.brake |= 1 << m;
+      }
+      return this._out(mask);
+    }
+    async runFor(a) {
+      const gen = runGen, mask = dcMask(a.PORT);
+      await this._run(mask, a.DIR !== 'rev');
+      await sleep(Math.max(0, Scratch.Cast.toNumber(a.SEC)) * 1000);
+      if (gen === runGen) await this._stop(mask, 'brake');
+    }
+    start(a) { return this._run(dcMask(a.PORT), a.DIR !== 'rev'); }
+    stop(a) { return this._stop(dcMask(a.PORT), a.MODE); }
+    setPower(a) {
+      const mask = dcMask(a.PORT), n = Math.min(100, Math.abs(Math.round(Scratch.Cast.toNumber(a.N))));
+      let moving = false;
+      for (let m = 0; m < 2; m++) if (mask & (1 << m)) { dc.speed[m] = n; if (dc.dir[m]) { dc.pct[m] = dc.dir[m] * n; moving = true; } }
+      if (moving) return this._out(mask);
+    }
+    power(a) { const m = dcMask(a.PORT); return m === 2 ? dc.speed[1] : dc.speed[0]; }
+    _pair(a) {
+      const L = Math.max(-100, Math.min(100, Math.round(Scratch.Cast.toNumber(a.L)))), Rr = Math.max(-100, Math.min(100, Math.round(Scratch.Cast.toNumber(a.R))));
+      dc.pct = [L, Rr]; dc.dir = [Math.sign(L), Math.sign(Rr)];
+      return this._out(3);
+    }
+    startPair(a) { return this._pair(a); }
+    async runPairFor(a) {
+      const gen = runGen;
+      await this._pair(a);
+      await sleep(Math.max(0, Scratch.Cast.toNumber(a.SEC)) * 1000);
+      if (gen === runGen) await this._stop(3, 'brake');
+    }
+    stopPair(a) { return this._stop(3, a.MODE); }
   }
 
   // =========================================================================
-  // 「ボタン」（青紫）― 本体のボタン。仮（ファームはまだボタンの状態を送っていない）
+  // 「ボタン」（青紫）― 本体の十字ボタンと中央ボタン（ファーム 0.20.0〜、様子の通知で届く）
+  //   中央の 3 秒長押しはプログラムを止める（ハブの決まり）
   // =========================================================================
   const BUTTON_EVENT_ARG = { type: A.STRING, menu: 'EVENT', defaultValue: 'pressed' };
+  const BUTTON_ARG = { type: A.STRING, menu: 'BTN', defaultValue: 'center' };
+  const BUTTON_BIT = { up: 0, left: 1, right: 2, down: 3, center: 4 };
+  const BUTTON_HELD_MS = 1000;
+  function buttonState(name) {
+    const b = link.connected && link.buttons;
+    const k = BUTTON_BIT[name === undefined ? 'center' : name];
+    if (!b || k === undefined || Date.now() - b.at > 2000) return null;
+    return { on: !!(b.down & (1 << k)), downAt: b.downAt[k], tapAt: b.tapAt[k], count: b.count[k] };
+  }
   class EVPrimeButton {
     getInfo() {
       return {
@@ -762,22 +879,32 @@
         name: 'ボタン',
         color1: '#5B6EE1', color2: '#4A5BD0', color3: '#3B4BB8',
         blocks: [
-          NOT_YET_LABEL,
-          { opcode: 'whenButton', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'ボタンが [EVENT] とき',
-            arguments: { EVENT: BUTTON_EVENT_ARG } },
-          { opcode: 'isButton', blockType: Scratch.BlockType.BOOLEAN, text: 'ボタンが [EVENT]',
-            arguments: { EVENT: BUTTON_EVENT_ARG } },
-          { opcode: 'pressCount', blockType: Scratch.BlockType.REPORTER, text: 'ボタンが押された回数' },
+          { opcode: 'whenButton', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: '[BTN] ボタンが [EVENT] とき',
+            arguments: { BTN: BUTTON_ARG, EVENT: BUTTON_EVENT_ARG } },
+          { opcode: 'isButton', blockType: Scratch.BlockType.BOOLEAN, text: '[BTN] ボタンが [EVENT]',
+            arguments: { BTN: BUTTON_ARG, EVENT: BUTTON_EVENT_ARG } },
+          { opcode: 'pressCount', blockType: Scratch.BlockType.REPORTER, text: '[BTN] ボタンが押された回数', arguments: { BTN: BUTTON_ARG } },
         ],
         menus: {
+          BTN: { acceptReporters: false, items: [{ text: '中央', value: 'center' }, { text: '上', value: 'up' }, { text: '下', value: 'down' },
+                                                  { text: '左', value: 'left' }, { text: '右', value: 'right' }] },
           EVENT: { acceptReporters: false, items: [{ text: '押された', value: 'pressed' }, { text: '離された', value: 'released' },
                                                      { text: '長押しされた', value: 'held' }] },
         },
       };
     }
-    whenButton() { return false; }
-    isButton() { return false; }
-    pressCount() { return 0; }
+    // 「押された」= 押している（短い押しは 0.3 秒だけ押している扱い）、「離された」= 押していない、「長押しされた」= 1 秒以上押している
+    isButton(a) {
+      if (link.hubRunning) return false;
+      const s = buttonState(a.BTN);
+      if (!s) return a.EVENT === 'released';
+      const now = Date.now();
+      if (a.EVENT === 'released') return !s.on && now - s.tapAt > 300;
+      if (a.EVENT === 'held') return s.on && now - s.downAt >= BUTTON_HELD_MS;
+      return s.on || now - s.tapAt < 300;
+    }
+    whenButton(a) { return this.isButton(a); }
+    pressCount(a) { const s = buttonState(a.BTN); return s ? s.count : 0; }
   }
 
   // =========================================================================
@@ -921,15 +1048,85 @@
   };
 
   // =========================================================================
-  // 「画面・LED」（紫）― 仮
+  // 「画面・LED」（紫）
   // =========================================================================
+  // ---- 本体の画面・LED（ファーム 0.20.0〜。番号は evprime_ui/kumu_screen.h の Sub と同じ）----
+  const SCR = { RESET: 0, BG: 1, ROW: 2, ROW_CLEAR: 3, SIZE: 4, ALIGN: 5, TEXT_COLOR: 6, BIG: 7, GRAPH_ADD: 8, GRAPH_RANGE: 9,
+    GRAPH_COLOR: 10, GRAPH_CLEAR: 11, METER: 12, METER_RANGE: 13, METER_COLOR: 14, FACE: 15, EYE_COLOR: 16, CLEAR: 17,
+    BRIGHT: 18, LED: 19, LED_RESET: 20, SCREEN_RESET: 21, PC_RUN: 22 };
+  const scrEnc = new TextEncoder();
+  // 「ずっと」の中で同じ表示を何度も送らない（行の文字・大きな文字・メーターだけ）。ほかの命令を送ったら忘れる
+  const scrLast = new Map();
+  function colorHex(c) {
+    const o = Scratch.Cast.toRgbColorObject(c);
+    return '#' + [o.r, o.g, o.b].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  async function screenCmd(sub, ...args) {
+    if (!link.connected) { scrLast.clear(); return; }
+    const text = args.map(v => String(v)).join('\x1f');
+    const dedupe = sub === SCR.ROW || sub === SCR.BIG || sub === SCR.METER;
+    const key = sub === SCR.ROW ? `${sub}:${args[0]}` : String(sub);
+    if (dedupe && scrLast.get(key) === text) return;
+    if (!dedupe || [...scrLast.keys()].some(k => k.split(':')[0] !== String(sub))) scrLast.clear();
+    let body = scrEnc.encode(text);
+    if (body.length > 58) {   // 1 回で送れる長さ（文字の途中で切らない）
+      let n = 58; while (n > 0 && (body[n] & 0xC0) === 0x80) n--;
+      body = body.subarray(0, n);
+    }
+    const r = await link.send(OP.SCREEN, [sub, ...body]);
+    if (r.status === 0x84) { console.warn('[KUMU HUB] このハブのファームは画面のブロックに対応していません（0.20.0 以上が必要）'); return; }
+    if (dedupe) scrLast.set(key, text);
+  }
   class EVPrimeDisplay {
     getInfo() {
+      const COLOR = (v) => ({ type: A.COLOR, defaultValue: v });
       return {
         id: 'evprimedisplay',
         name: '画面・LED',
         color1: '#9966FF', color2: '#855CD6', color3: '#774DCB',
         blocks: [
+          { blockType: Scratch.BlockType.LABEL, text: '本体の画面（文字）' },
+          { opcode: 'showRow', blockType: Scratch.BlockType.COMMAND, text: '画面の [ROW] 行目に [TEXT] を表示する',
+            arguments: { ROW: { type: A.NUMBER, menu: 'ROW', defaultValue: '1' }, TEXT: { type: A.STRING, defaultValue: 'こんにちは' } } },
+          { opcode: 'setTextSize', blockType: Scratch.BlockType.COMMAND, text: '画面の [ROW] 行目の文字の大きさを [SIZE] にする',
+            arguments: { ROW: { type: A.NUMBER, menu: 'ROWALL', defaultValue: '1' }, SIZE: { type: A.STRING, menu: 'SIZE', defaultValue: '2' } } },
+          { opcode: 'setAlign', blockType: Scratch.BlockType.COMMAND, text: '画面の [ROW] 行目の文字を [ALIGN] にそろえる',
+            arguments: { ROW: { type: A.NUMBER, menu: 'ROWALL', defaultValue: '1' }, ALIGN: { type: A.STRING, menu: 'ALIGN', defaultValue: '1' } } },
+          { opcode: 'setTextColor', blockType: Scratch.BlockType.COMMAND, text: '画面の [ROW] 行目の文字の色を [COLOR] にする',
+            arguments: { ROW: { type: A.NUMBER, menu: 'ROWALL', defaultValue: '1' }, COLOR: COLOR('#ffffff') } },
+          { opcode: 'clearRow', blockType: Scratch.BlockType.COMMAND, text: '画面の [ROW] 行目を消す',
+            arguments: { ROW: { type: A.NUMBER, menu: 'ROWALL', defaultValue: '1' } } },
+          { opcode: 'showBig', blockType: Scratch.BlockType.COMMAND, text: '画面の真ん中に [TEXT] を大きく表示する',
+            arguments: { TEXT: { type: A.STRING, defaultValue: '123' } } },
+          { blockType: Scratch.BlockType.LABEL, text: '本体の画面（グラフ・メーター）' },
+          { opcode: 'graphAdd', blockType: Scratch.BlockType.COMMAND, text: 'グラフ [G] に [V] を足す',
+            arguments: { G: { type: A.STRING, menu: 'GRAPH', defaultValue: '1' }, V: { type: A.NUMBER, defaultValue: 50 } } },
+          { opcode: 'graphRange', blockType: Scratch.BlockType.COMMAND, text: 'グラフの範囲を [MIN] から [MAX] にする',
+            arguments: { MIN: { type: A.NUMBER, defaultValue: 0 }, MAX: { type: A.NUMBER, defaultValue: 100 } } },
+          { opcode: 'graphColor', blockType: Scratch.BlockType.COMMAND, text: 'グラフ [G] の色を [COLOR] にする',
+            arguments: { G: { type: A.STRING, menu: 'GRAPH', defaultValue: '1' }, COLOR: COLOR('#5dcaa5') } },
+          { opcode: 'graphClear', blockType: Scratch.BlockType.COMMAND, text: 'グラフを消す' },
+          '---',
+          { opcode: 'meter', blockType: Scratch.BlockType.COMMAND, text: 'メーターに [V] を表示する', arguments: { V: { type: A.NUMBER, defaultValue: 50 } } },
+          { opcode: 'meterRange', blockType: Scratch.BlockType.COMMAND, text: 'メーターの範囲を [MIN] から [MAX] にする',
+            arguments: { MIN: { type: A.NUMBER, defaultValue: 0 }, MAX: { type: A.NUMBER, defaultValue: 100 } } },
+          { opcode: 'meterColor', blockType: Scratch.BlockType.COMMAND, text: 'メーターの色を [COLOR] にする', arguments: { COLOR: COLOR('#378add') } },
+          { blockType: Scratch.BlockType.LABEL, text: '本体の画面（顔）' },
+          { opcode: 'face', blockType: Scratch.BlockType.COMMAND, text: '顔を [FACE] にする',
+            arguments: { FACE: { type: A.STRING, menu: 'FACE', defaultValue: 'normal' } } },
+          { opcode: 'eyeColor', blockType: Scratch.BlockType.COMMAND, text: '目の色を [COLOR] にする', arguments: { COLOR: COLOR('#f7e3a1') } },
+          { blockType: Scratch.BlockType.LABEL, text: '本体の画面（全体）' },
+          { opcode: 'setBg', blockType: Scratch.BlockType.COMMAND, text: '画面の背景を [COLOR] にする', arguments: { COLOR: COLOR('#000000') } },
+          { opcode: 'clear', blockType: Scratch.BlockType.COMMAND, text: '画面を消す' },
+          { opcode: 'setBrightness', blockType: Scratch.BlockType.COMMAND, text: '画面の明るさを [N] % にする',
+            arguments: { N: { type: A.NUMBER, defaultValue: 100 } } },
+          { opcode: 'screenReset', blockType: Scratch.BlockType.COMMAND, text: '画面をいつもの表示にもどす' },
+          { blockType: Scratch.BlockType.LABEL, text: '本体の LED' },
+          { opcode: 'setLed', blockType: Scratch.BlockType.COMMAND, text: 'LED [LED] を [COLOR] にする',
+            arguments: { LED: { type: A.STRING, menu: 'LED', defaultValue: '0' }, COLOR: COLOR('#ff8a1f') } },
+          { opcode: 'ledOff', blockType: Scratch.BlockType.COMMAND, text: 'LED [LED] を消す',
+            arguments: { LED: { type: A.STRING, menu: 'LED', defaultValue: '0' } } },
+          { opcode: 'ledReset', blockType: Scratch.BlockType.COMMAND, text: 'LED をいつもの光り方にもどす' },
           { blockType: Scratch.BlockType.LABEL, text: 'ジョイスティックの LED' },
           { opcode: 'setJoyLed', blockType: Scratch.BlockType.COMMAND, text: '[PORT] のジョイスティックのLEDを [COLOR] にする',
             arguments: { PORT: PORT_ARG, COLOR: { type: A.COLOR, defaultValue: '#ff0000' } } },
@@ -938,48 +1135,76 @@
           { opcode: 'setKeyLed', blockType: Scratch.BlockType.COMMAND, text: '[PORT] のキースイッチのLEDを [COLOR] にする',
             arguments: { PORT: PORT_ARG, COLOR: { type: A.COLOR, defaultValue: '#00ff00' } } },
           { opcode: 'keyLedOff', blockType: Scratch.BlockType.COMMAND, text: '[PORT] のキースイッチのLEDを消す', arguments: { PORT: PORT_ARG } },
-          { blockType: Scratch.BlockType.LABEL, text: '本体の画面・LED' },
-          NOT_YET_LABEL,
-          { opcode: 'showText', blockType: Scratch.BlockType.COMMAND, text: '画面に [TEXT] を表示する',
+          // 前の仮のブロック（保存したプロジェクトのため。パレットには出さない）
+          { opcode: 'showText', blockType: Scratch.BlockType.COMMAND, text: '画面に [TEXT] を表示する', hideFromPalette: true,
             arguments: { TEXT: { type: A.STRING, defaultValue: 'Hello' } } },
-          { opcode: 'showIcon', blockType: Scratch.BlockType.COMMAND, text: '画面に [ICON] を表示する',
-            arguments: { ICON: { type: A.STRING, menu: 'ICON', defaultValue: 'smile' } } },
-          { opcode: 'clear', blockType: Scratch.BlockType.COMMAND, text: '画面を消す' },
-          { opcode: 'setBrightness', blockType: Scratch.BlockType.COMMAND, text: '画面の明るさを [N] % にする',
-            arguments: { N: { type: A.NUMBER, defaultValue: 100 } } },
-          '---',
-          { opcode: 'setLed', blockType: Scratch.BlockType.COMMAND, text: 'LED を [COLOR] にする',
-            arguments: { COLOR: { type: A.COLOR, defaultValue: '#ff8a1f' } } },
-          { opcode: 'ledOff', blockType: Scratch.BlockType.COMMAND, text: 'LED を消す' },
+          { opcode: 'showIcon', blockType: Scratch.BlockType.COMMAND, text: '画面に [ICON] を表示する', hideFromPalette: true,
+            arguments: { ICON: { type: A.STRING, menu: 'FACE', defaultValue: 'happy' } } },
         ],
         menus: {
-          ICON: { acceptReporters: false, items: [{ text: 'にっこり', value: 'smile' }, { text: 'ハート', value: 'heart' },
-                                                    { text: '矢印', value: 'arrow' }, { text: 'はてな', value: 'question' }] },
+          ROW: { acceptReporters: true, items: ['1', '2', '3', '4'] },
+          ROWALL: { acceptReporters: true, items: [{ text: '1', value: '1' }, { text: '2', value: '2' }, { text: '3', value: '3' }, { text: '4', value: '4' }, { text: '全部', value: '0' }] },
+          SIZE: { acceptReporters: false, items: [{ text: '小', value: '1' }, { text: '中', value: '2' }, { text: '大', value: '3' }, { text: '特大', value: '4' }] },
+          ALIGN: { acceptReporters: false, items: [{ text: '左', value: '0' }, { text: '中央', value: '1' }, { text: '右', value: '2' }] },
+          GRAPH: { acceptReporters: false, items: ['1', '2'] },
+          FACE: { acceptReporters: true, items: [{ text: 'ふつう', value: 'normal' }, { text: 'にっこり', value: 'happy' }, { text: 'びっくり', value: 'surprise' },
+                                                  { text: 'ねむい', value: 'sleepy' }, { text: 'かなしい', value: 'sad' }, { text: 'おこる', value: 'angry' }, { text: 'ウインク', value: 'wink' }] },
+          LED: { acceptReporters: true, items: [{ text: '全部', value: '0' }, '1', '2', '3', '4', '5'] },
           PORT: PORT_MENU,
         },
       };
     }
     // 色は Scratch の色（"#rrggbb"）。ハブの命令 PORT_LED [ポート][R][G][B]
-    async setJoyLed(args) {
+    async setJoyLed(args, kind = USE.JOY) {
+      link.use(portIndex(args.PORT), kind);
       const c = Scratch.Cast.toRgbColorObject(args.COLOR);
       const r = await link.send(OP.PORT_LED, [portIndex(args.PORT), c.r, c.g, c.b]);
       if (r.status === 0x84) console.warn('[KUMU HUB] このハブのファームは LED の色に対応していません（0.9.0 以上が必要）');
     }
-    async joyLedOff(args) { await link.send(OP.PORT_LED, [portIndex(args.PORT), 0, 0, 0]); }
+    async joyLedOff(args, kind = USE.JOY) { link.use(portIndex(args.PORT), kind); await link.send(OP.PORT_LED, [portIndex(args.PORT), 0, 0, 0]); }
     // キースイッチの LED も同じ命令（ポートに挿さっている方の LED が変わる）
-    setKeyLed(args) { return this.setJoyLed(args); }
-    keyLedOff(args) { return this.joyLedOff(args); }
-    showText() { notYet('画面に表示'); }
-    showIcon() { notYet('画面に表示'); }
-    clear() { notYet('画面を消す'); }
-    setBrightness() { notYet('画面の明るさ'); }
-    setLed() { notYet('LED'); }
-    ledOff() { notYet('LED'); }
+    setKeyLed(args) { return this.setJoyLed(args, USE.KEY); }
+    keyLedOff(args) { return this.joyLedOff(args, USE.KEY); }
+
+    // 本体の画面・LED: ハブの命令 SCREEN [番号][引数を 0x1F で区切った文字]（ファーム 0.20.0〜、kumu_screen.h と同じ番号）
+    showRow(a) { return screenCmd(SCR.ROW, a.ROW, a.TEXT); }
+    setTextSize(a) { return screenCmd(SCR.SIZE, a.ROW, a.SIZE); }
+    setAlign(a) { return screenCmd(SCR.ALIGN, a.ROW, a.ALIGN); }
+    setTextColor(a) { return screenCmd(SCR.TEXT_COLOR, a.ROW, colorHex(a.COLOR)); }
+    clearRow(a) { return screenCmd(SCR.ROW_CLEAR, a.ROW); }
+    showBig(a) { return screenCmd(SCR.BIG, a.TEXT); }
+    graphAdd(a) { return screenCmd(SCR.GRAPH_ADD, a.G, Scratch.Cast.toNumber(a.V)); }
+    graphRange(a) { return screenCmd(SCR.GRAPH_RANGE, Scratch.Cast.toNumber(a.MIN), Scratch.Cast.toNumber(a.MAX)); }
+    graphColor(a) { return screenCmd(SCR.GRAPH_COLOR, a.G, colorHex(a.COLOR)); }
+    graphClear() { return screenCmd(SCR.GRAPH_CLEAR); }
+    meter(a) { return screenCmd(SCR.METER, Scratch.Cast.toNumber(a.V)); }
+    meterRange(a) { return screenCmd(SCR.METER_RANGE, Scratch.Cast.toNumber(a.MIN), Scratch.Cast.toNumber(a.MAX)); }
+    meterColor(a) { return screenCmd(SCR.METER_COLOR, colorHex(a.COLOR)); }
+    face(a) { return screenCmd(SCR.FACE, a.FACE); }
+    eyeColor(a) { return screenCmd(SCR.EYE_COLOR, colorHex(a.COLOR)); }
+    setBg(a) { return screenCmd(SCR.BG, colorHex(a.COLOR)); }
+    clear() { return screenCmd(SCR.CLEAR); }
+    setBrightness(a) { return screenCmd(SCR.BRIGHT, Scratch.Cast.toNumber(a.N)); }
+    screenReset() { return screenCmd(SCR.SCREEN_RESET); }
+    setLed(a) { return screenCmd(SCR.LED, a.LED === undefined ? '0' : a.LED, colorHex(a.COLOR)); }
+    ledOff(a) { return screenCmd(SCR.LED, a.LED === undefined ? '0' : a.LED, '#000000'); }
+    ledReset() { return screenCmd(SCR.LED_RESET); }
+    showText(a) { return screenCmd(SCR.BIG, a.TEXT); }
+    showIcon(a) { return screenCmd(SCR.FACE, a.ICON); }
   }
 
   // =========================================================================
-  // 「音」（マゼンタ）― 本体側の音。仮
+  // 「音」（マゼンタ）― 本体のスピーカー（ファーム 0.20.0〜）
+  //   ハブの命令 SOUND [1 音][Hz u16][ms u16（0 = 止めるまで）] / [2 止める] / [3 効果音][番号] / [4 音量][%]
+  //   音量はハブの音量設定（本体のメニュー）に掛かる。鳴り始めは少し遅れる（スピーカーのアンプを入れるため、約 0.17 秒）
   // =========================================================================
+  const SFX = { move: 0, select: 1, back: 2, write: 3, ble: 4, boot: 5, off: 6, alarm: 7, disc: 8, lowbat: 9, warn: 10 };
+  const snd = { volume: 100 };
+  async function soundCmd(bytes) {
+    const r = await link.send(OP.SOUND, bytes);
+    if (r.status === 0x84) console.warn('[KUMU HUB] このハブのファームは音のブロックに対応していません（0.20.0 以上が必要）');
+  }
+  function noteHz(n) { return 440 * Math.pow(2, (Scratch.Cast.toNumber(n) - 69) / 12); }
   class EVPrimeSound {
     getInfo() {
       return {
@@ -987,24 +1212,38 @@
         name: '音',
         color1: '#CF63CF', color2: '#C94FC9', color3: '#BD42BD',
         blocks: [
-          NOT_YET_LABEL,
           { opcode: 'beepFor', blockType: Scratch.BlockType.COMMAND, text: 'ビープ音 [NOTE] を [SEC] 秒鳴らす',
             arguments: { NOTE: { type: A.NOTE, defaultValue: 60 }, SEC: { type: A.NUMBER, defaultValue: 0.2 } } },
           { opcode: 'beep', blockType: Scratch.BlockType.COMMAND, text: 'ビープ音 [NOTE] を鳴らす',
             arguments: { NOTE: { type: A.NOTE, defaultValue: 60 } } },
           { opcode: 'stopSound', blockType: Scratch.BlockType.COMMAND, text: '音を止める' },
+          { opcode: 'playEffect', blockType: Scratch.BlockType.COMMAND, text: '効果音 [SFX] を鳴らす',
+            arguments: { SFX: { type: A.STRING, menu: 'SFX', defaultValue: 'select' } } },
           '---',
           { opcode: 'setVolume', blockType: Scratch.BlockType.COMMAND, text: '音量を [N] % にする',
             arguments: { N: { type: A.NUMBER, defaultValue: 100 } } },
           { opcode: 'volume', blockType: Scratch.BlockType.REPORTER, text: '音量' },
         ],
+        menus: {
+          SFX: { acceptReporters: false, items: [{ text: 'ピッ', value: 'move' }, { text: '決定', value: 'select' }, { text: 'もどる', value: 'back' },
+            { text: 'できた', value: 'write' }, { text: 'つながった', value: 'ble' }, { text: '起動', value: 'boot' }, { text: 'おわり', value: 'off' },
+            { text: 'アラーム', value: 'alarm' }, { text: '注意', value: 'warn' }] },
+        },
       };
     }
-    beepFor() { notYet('ビープ音'); }
-    beep() { notYet('ビープ音'); }
-    stopSound() { notYet('音を止める'); }
-    setVolume() { notYet('音量'); }
-    volume() { return 100; }
+    async beepFor(a) {
+      const gen = runGen, sec = Math.max(0, Scratch.Cast.toNumber(a.SEC));
+      const ms = Math.min(65535, Math.round(sec * 1000));
+      const hz = Math.round(noteHz(a.NOTE));
+      if (ms > 0) await soundCmd([1, hz & 0xFF, hz >> 8, ms & 0xFF, ms >> 8]);
+      await sleep(sec * 1000);
+      if (gen !== runGen) return;
+    }
+    beep(a) { const hz = Math.round(noteHz(a.NOTE)); return soundCmd([1, hz & 0xFF, hz >> 8, 0, 0]); }
+    stopSound() { return soundCmd([2]); }
+    playEffect(a) { const k = SFX[a.SFX]; if (k !== undefined) return soundCmd([3, k]); }
+    setVolume(a) { snd.volume = Math.max(0, Math.min(100, Math.round(Scratch.Cast.toNumber(a.N)))); return soundCmd([4, snd.volume]); }
+    volume() { return snd.volume; }
   }
 
   // =========================================================================
@@ -1103,7 +1342,7 @@
                          UNIT: { type: A.STRING, menu: 'UNIT', defaultValue: 'cm' } } },
           { opcode: 'distance', blockType: Scratch.BlockType.REPORTER, text: '距離センサーの距離 [UNIT]',
             arguments: { UNIT: { type: A.STRING, menu: 'UNIT', defaultValue: 'cm' } } },
-          { opcode: 'sensorConnected', blockType: Scratch.BlockType.BOOLEAN, text: '距離センサーがつながっている' },
+          { opcode: 'sensorConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: '距離センサーがつながっている' },
           { blockType: Scratch.BlockType.LABEL, text: 'カラーセンサー（Color Unit）' },
           { blockType: Scratch.BlockType.BUTTON, text: '🔗 スイッチサイエンスで見る', func: 'linkColor' },
           { opcode: 'whenColor', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'カラーセンサーの色が [COLOR] のとき',
@@ -1116,7 +1355,7 @@
           { opcode: 'reflect', blockType: Scratch.BlockType.REPORTER, text: 'カラーセンサーの反射光' },
           { opcode: 'rawValue', blockType: Scratch.BlockType.REPORTER, text: 'カラーセンサーの [CH] の値',
             arguments: { CH: { type: A.STRING, menu: 'CH', defaultValue: 'r' } } },
-          { opcode: 'colorConnected', blockType: Scratch.BlockType.BOOLEAN, text: 'カラーセンサーがつながっている' },
+          { opcode: 'colorConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: 'カラーセンサーがつながっている' },
           { opcode: 'learnColor', blockType: Scratch.BlockType.COMMAND, text: 'カラーセンサーで今の色を [COLOR] として覚える',
             arguments: { COLOR: { type: A.STRING, menu: 'COLOR', defaultValue: '赤' } } },
           { opcode: 'forgetColors', blockType: Scratch.BlockType.COMMAND, text: 'カラーセンサーの覚えた色を消す' },
@@ -1131,13 +1370,13 @@
           { opcode: 'isJoyButton', blockType: Scratch.BlockType.BOOLEAN, text: 'ジョイスティックのボタンが押されている' },
           { opcode: 'joyValue', blockType: Scratch.BlockType.REPORTER, text: 'ジョイスティックの [JAXIS]',
             arguments: { JAXIS: { type: A.STRING, menu: 'JAXIS', defaultValue: 'x' } } },
-          { opcode: 'joyConnected', blockType: Scratch.BlockType.BOOLEAN, text: 'ジョイスティックがつながっている' },
+          { opcode: 'joyConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: 'ジョイスティックがつながっている' },
           { blockType: Scratch.BlockType.LABEL, text: 'キースイッチ（Unit Key）' },
           { blockType: Scratch.BlockType.BUTTON, text: '🔗 スイッチサイエンスで見る', func: 'linkKey' },
           { opcode: 'whenKeyPressed', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'キースイッチが押されたとき' },
           { opcode: 'whenKeyReleased', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'キースイッチが離されたとき' },
           { opcode: 'isKeyPressed', blockType: Scratch.BlockType.BOOLEAN, text: 'キースイッチが押されている' },
-          { opcode: 'keyConnected', blockType: Scratch.BlockType.BOOLEAN, text: 'キースイッチがつながっている' },
+          { opcode: 'keyConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: 'キースイッチがつながっている' },
           // リミットスイッチ（Unit Limit）: 線の作りがキースイッチと同じ（白 = 押すと Low、黄はつながっていない）で、ハブからは見分けられない。
           // ハブは「スイッチ」として読み、キースイッチ・リミットスイッチどちらのブロックでも同じ値になる
           { blockType: Scratch.BlockType.LABEL, text: 'リミットスイッチ（Unit Limit）' },
@@ -1145,7 +1384,7 @@
           { opcode: 'whenLimitPressed', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'リミットスイッチが押されたとき' },
           { opcode: 'whenLimitReleased', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'リミットスイッチが離されたとき' },
           { opcode: 'isLimitPressed', blockType: Scratch.BlockType.BOOLEAN, text: 'リミットスイッチが押されている' },
-          { opcode: 'limitConnected', blockType: Scratch.BlockType.BOOLEAN, text: 'リミットスイッチがつながっている' },
+          { opcode: 'limitConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: 'リミットスイッチがつながっている' },
           { blockType: Scratch.BlockType.LABEL, text: '温湿度・気圧センサー（Unit ENV）' },
           { blockType: Scratch.BlockType.BUTTON, text: '🔗 スイッチサイエンスで見る', func: 'linkEnv' },
           { opcode: 'whenEnv', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: '[ENVQ] が [RCMP] [VALUE] のとき',
@@ -1154,13 +1393,13 @@
             arguments: { ENVQ: { type: A.STRING, menu: 'ENVQ', defaultValue: 'temp' }, RCMP: { type: A.STRING, menu: 'RCMP', defaultValue: '>' }, VALUE: { type: A.NUMBER, defaultValue: 25 } } },
           { opcode: 'envValue', blockType: Scratch.BlockType.REPORTER, text: '[ENVQ]',
             arguments: { ENVQ: { type: A.STRING, menu: 'ENVQ', defaultValue: 'temp' } } },
-          { opcode: 'envConnected', blockType: Scratch.BlockType.BOOLEAN, text: '温湿度センサーがつながっている' },
+          { opcode: 'envConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: '温湿度センサーがつながっている' },
           { blockType: Scratch.BlockType.LABEL, text: 'NFC（Unit NFC）' },
           { blockType: Scratch.BlockType.BUTTON, text: '🔗 スイッチサイエンスで見る', func: 'linkNfc' },
           { opcode: 'whenNfcTouched', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: 'NFCにカードがかざされたとき' },
           { opcode: 'isNfcCard', blockType: Scratch.BlockType.BOOLEAN, text: 'NFCにカードがかざされている' },
           { opcode: 'nfcId', blockType: Scratch.BlockType.REPORTER, text: 'NFCのカードのID' },
-          { opcode: 'nfcConnected', blockType: Scratch.BlockType.BOOLEAN, text: 'NFCがつながっている' },
+          { opcode: 'nfcConnected', hideFromPalette: true, blockType: Scratch.BlockType.BOOLEAN, text: 'NFCがつながっている' },
           { blockType: Scratch.BlockType.LABEL, text: 'モーションセンサー（本体の AtomS3R）' },
           { blockType: Scratch.BlockType.BUTTON, text: '🔗 スイッチサイエンスで見る', func: 'linkAtom' },
           { opcode: 'whenTilted', blockType: Scratch.BlockType.HAT, isEdgeActivated: true, text: '[DIR] に傾いたとき',
@@ -1359,8 +1598,8 @@
   // =========================================================================
   // 「ハブに書き込む」― プロジェクトのブロックを、ハブで動く形（バイトコード）に変えて送る
   //   形・命令はファームの evprime_ui/progvm.h と同じ。片方を変えたら両方そろえること
-  //   ハブで動くのは: イベント（旗・メッセージ）、制御、演算、変数、センサー、ハブ通信、ハブの名前など
-  //   動き・見た目・PC の音・リスト・ブロック定義・モーター類（まだ）は書き込めない → 一覧を出して止める
+  //   ハブで動くのは: イベント（旗・メッセージ）、制御、演算、変数、リスト、自作ブロック、センサー、サーボ、DC、画面・音・ボタン、ハブ通信など
+  //   動き・見た目・PC の音などは書き込めない → 一覧を出して止める
   // =========================================================================
   const HUB_OP = {
     PUSH_NUM: 0x01, PUSH_STR: 0x02, GET_VAR: 0x03, SET_VAR: 0x04, CHG_VAR: 0x05, POP: 0x06,
@@ -1445,7 +1684,90 @@
     evprimecomm_senderId: { fn: 50, args: [] },
     evprimehub_hubName: { fn: 51, args: [] },
     evprimehub_isConnected: { fn: 53, args: [] },
+    // DC モーター（kumu_io.h）。after = 秒待ってから止める
+    evprimedc_start: { fn: 130, args: ['PORT', 'DIR'], cmd: true },
+    evprimedc_runFor: { fn: 130, args: ['PORT', 'DIR'], cmd: true, after: { wait: 'SEC', fn: 131, args: ['PORT'], tail: ['brake'] } },
+    evprimedc_stop: { fn: 131, args: ['PORT', 'MODE'], cmd: true },
+    evprimedc_setPower: { fn: 132, args: ['PORT', 'N'], cmd: true },
+    evprimedc_power: { fn: 133, args: ['PORT'] },
+    evprimedc_startPair: { fn: 134, args: ['L', 'R'], cmd: true },
+    evprimedc_runPairFor: { fn: 134, args: ['L', 'R'], cmd: true, after: { wait: 'SEC', fn: 131, args: [], tail: ['0', 'brake'] } },
+    evprimedc_stopPair: { fn: 131, args: ['MODE'], head: ['0'], cmd: true },
+    // 音（sound.h）。after.wait だけ = 鳴らしたあと秒だけ待つ
+    evprimesound_beepFor: { fn: 150, args: ['NOTE', 'SEC'], cmd: true, after: { wait: 'SEC' } },
+    evprimesound_beep: { fn: 150, args: ['NOTE'], tail: ['0'], cmd: true },
+    evprimesound_stopSound: { fn: 151, args: [], cmd: true },
+    evprimesound_setVolume: { fn: 152, args: ['N'], cmd: true },
+    evprimesound_volume: { fn: 153, args: [] },
+    evprimesound_playEffect: { fn: 154, args: ['SFX'], cmd: true },
+    // 本体のボタン
+    evprimebutton_whenButton: { fn: 140, args: ['BTN', 'EVENT'], edge: true },
+    evprimebutton_isButton: { fn: 140, args: ['BTN', 'EVENT'] },
+    evprimebutton_pressCount: { fn: 141, args: ['BTN'] },
+    // 本体の画面・LED（kumu_screen.h の番号 + 100）
+    evprimedisplay_showRow: { fn: 102, args: ['ROW', 'TEXT'], cmd: true },
+    evprimedisplay_setTextSize: { fn: 104, args: ['ROW', 'SIZE'], cmd: true },
+    evprimedisplay_setAlign: { fn: 105, args: ['ROW', 'ALIGN'], cmd: true },
+    evprimedisplay_setTextColor: { fn: 106, args: ['ROW', 'COLOR'], cmd: true },
+    evprimedisplay_clearRow: { fn: 103, args: ['ROW'], cmd: true },
+    evprimedisplay_showBig: { fn: 107, args: ['TEXT'], cmd: true },
+    evprimedisplay_graphAdd: { fn: 108, args: ['G', 'V'], cmd: true },
+    evprimedisplay_graphRange: { fn: 109, args: ['MIN', 'MAX'], cmd: true },
+    evprimedisplay_graphColor: { fn: 110, args: ['G', 'COLOR'], cmd: true },
+    evprimedisplay_graphClear: { fn: 111, args: [], cmd: true },
+    evprimedisplay_meter: { fn: 112, args: ['V'], cmd: true },
+    evprimedisplay_meterRange: { fn: 113, args: ['MIN', 'MAX'], cmd: true },
+    evprimedisplay_meterColor: { fn: 114, args: ['COLOR'], cmd: true },
+    evprimedisplay_face: { fn: 115, args: ['FACE'], cmd: true },
+    evprimedisplay_eyeColor: { fn: 116, args: ['COLOR'], cmd: true },
+    evprimedisplay_setBg: { fn: 101, args: ['COLOR'], cmd: true },
+    evprimedisplay_clear: { fn: 117, args: [], cmd: true },
+    evprimedisplay_setBrightness: { fn: 118, args: ['N'], cmd: true },
+    evprimedisplay_screenReset: { fn: 121, args: [], cmd: true },
+    evprimedisplay_setLed: { fn: 119, args: ['LED', 'COLOR'], cmd: true },
+    evprimedisplay_ledOff: { fn: 119, args: ['LED'], tail: ['#000000'], cmd: true },
+    evprimedisplay_ledReset: { fn: 120, args: [], cmd: true },
+    evprimedisplay_showText: { fn: 107, args: ['TEXT'], cmd: true },
+    evprimedisplay_showIcon: { fn: 115, args: ['ICON'], cmd: true },
+    // サーボ（progvm.cpp の FN_SV_*）。スピード・止め方・相対位置はハブが覚える（パソコンで動かすときと同じ既定値）
+    evprime_runFor: { fn: 160, args: ['ID', 'DIR', 'VALUE', 'UNIT'], cmd: true },
+    evprime_goToPosition: { fn: 161, args: ['ID', 'PATH', 'POS'], cmd: true },
+    evprime_startRun: { fn: 162, args: ['ID', 'DIR'], cmd: true },
+    evprime_stopMotor: { fn: 163, args: ['ID'], cmd: true },
+    evprime_setSpeed: { fn: 164, args: ['ID', 'SPEED'], cmd: true },
+    evprime_position: { fn: 165, args: ['ID'] },
+    evprime_speed: { fn: 166, args: ['ID'] },
+    evprime_goToRelative: { fn: 167, args: ['ID', 'SPEED', 'POS'], cmd: true },
+    evprime_setRelative: { fn: 168, args: ['ID', 'POS'], cmd: true },
+    evprime_relative: { fn: 169, args: ['ID'] },
+    evprime_startPower: { fn: 170, args: ['ID', 'POWER'], cmd: true },
+    evprime_power: { fn: 171, args: ['ID'] },
+    evprime_setStopMode: { fn: 172, args: ['ID', 'MODE'], cmd: true },
+    evprime_setAccel: { fn: 173, args: ['ID', 'ACC'], cmd: true },
+    // サーボ走行（左右ペア）
+    evprimedrive_setPair: { fn: 175, args: ['L', 'R'], cmd: true },
+    evprimedrive_setDriveSpeed: { fn: 176, args: ['SPEED'], cmd: true },
+    evprimedrive_moveFor: { fn: 177, args: ['MDIR', 'VALUE', 'UNIT'], cmd: true },
+    evprimedrive_startMove: { fn: 178, args: ['MDIR'], cmd: true },
+    evprimedrive_steerFor: { fn: 179, args: ['STEER', 'VALUE', 'UNIT'], cmd: true },
+    evprimedrive_startSteer: { fn: 180, args: ['STEER'], cmd: true },
+    evprimedrive_stopMove: { fn: 181, args: [], cmd: true },
+    evprimedrive_startTank: { fn: 182, args: ['L', 'R'], cmd: true },
+    evprimedrive_setDriveStopMode: { fn: 183, args: ['MODE'], cmd: true },
+    evprimedrive_setDriveAccel: { fn: 184, args: ['ACC'], cmd: true },
+    // 緊急停止など（KUMU HUB）
+    evprimehub_whenFault: { fn: 185, args: ['ID'], edge: true },
+    evprimehub_isFault: { fn: 185, args: ['ID'] },
+    evprimehub_faultReason: { fn: 186, args: ['ID'] },
+    evprimehub_anyFault: { fn: 187, args: [] },
+    evprimehub_resetFault: { fn: 188, args: ['ID'], cmd: true },
+    evprimehub_resetAll: { fn: 189, args: [], cmd: true },
+    evprimehub_connectedIds: { fn: 190, args: [] },
+    evprimehub_relaxServo: { fn: 191, args: ['ID'], cmd: true },
   };
+  // リスト（progvm.h の 0x50〜）
+  const LIST_OP = { ADD: 0x50, DEL: 0x51, CLEAR: 0x52, INSERT: 0x53, REPLACE: 0x54, ITEM: 0x55, INDEXOF: 0x56, LEN: 0x57, CONTAINS: 0x58, CONTENTS: 0x59 };
+  const PROC_OP = { PCALL: 0x60, PRET: 0x61, ARG: 0x62 };
   const BINOPS = {
     operator_add: ['NUM1', 'NUM2', 'ADD'], operator_subtract: ['NUM1', 'NUM2', 'SUB'], operator_multiply: ['NUM1', 'NUM2', 'MUL'],
     operator_divide: ['NUM1', 'NUM2', 'DIV'], operator_mod: ['NUM1', 'NUM2', 'MOD'],
@@ -1458,8 +1780,8 @@
   // 書き込めないブロックの説明（カテゴリ）
   function blockKind(op) {
     const p = op.split('_')[0];
-    return ({ motion: '動き', looks: '見た目', sound: '音（PC）', pen: 'ペン', music: '音楽', videoSensing: 'ビデオ',
-      sensing: '調べる（PC）', data: 'リスト', procedures: 'ブロック定義', evprime: 'サーボモーター', evprimedrive: 'サーボ走行',
+    return ({ motion: '動き', looks: '見た目', sound: (location.protocol === 'kumu:' || localStorage.getItem('kumuIpad') === '1') ? '音（iPad）' : '音（PC）', pen: 'ペン', music: '音楽', videoSensing: 'ビデオ',
+      sensing: (location.protocol === 'kumu:' || localStorage.getItem('kumuIpad') === '1') ? '調べる（iPad）' : '調べる（PC）', data: 'リスト', procedures: 'ブロック定義', evprime: 'サーボモーター', evprimedrive: 'サーボ走行',
       evprimedc: 'DCモーター', evprimedisplay: '画面・LED', evprimesound: '音', evprimebutton: 'ボタン' })[p] || p;
   }
 
@@ -1469,6 +1791,7 @@
     const strs = [], strIdx = new Map();
     const str = s => { s = String(s); if (!strIdx.has(s)) { strIdx.set(s, strs.length); strs.push(s); } return strIdx.get(s); };
     const vars = [], varIdx = new Map();
+    const lists = [], listIdx = new Map();
     const code = [];
     const u8 = v => code.push(v & 0xFF);
     const u16 = v => { u8(v); u8(v >> 8); };
@@ -1493,6 +1816,21 @@
         }
         return varIdx.get(id);
       };
+      const listIndex = (field) => {
+        const id = field.id;
+        if (!listIdx.has(id)) {
+          const v = target.lookupVariableById ? target.lookupVariableById(id) : null;
+          listIdx.set(id, lists.length);
+          lists.push(v && Array.isArray(v.value) ? v.value.slice() : []);
+        }
+        return listIdx.get(id);
+      };
+      const listOp = (name, b) => { u8(LIST_OP[name]); u16(listIndex(b.fields.LIST)); };
+      // 自作ブロック: このスプライトの定義（proccode → {def, names, at}）と、呼び出しの穴
+      const procs = new Map(), procCalls = [];
+      let procArgs = null;   // 定義の中を変換しているときの引数の名前
+      const protoOf = def => { const inp = def.inputs && def.inputs.custom_block; return inp && B[inp.block]; };
+      const parseJson = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } };
       // 引数の値（フィールドか入力）を積む
       const arg = (b, name) => {
         if (b.fields && b.fields[name]) { pushStr(b.fields[name].value); return; }
@@ -1518,9 +1856,20 @@
           }
           case 'text': pushStr(b.fields.TEXT.value); return;
           case 'colour_picker': pushStr(b.fields.COLOUR.value); return;
+          case 'note': pushNum(Number(b.fields.NOTE.value) || 60); return;   // ビープ音の音（鍵盤）
           case 'event_broadcast_menu': pushStr(b.fields.BROADCAST_OPTION.value); return;
           case 'data_variable': op('GET_VAR'); u16(varIndex(b.fields.VARIABLE)); return;
           case 'sensing_timer': op('TIMER'); return;
+          case 'data_listcontents': listOp('CONTENTS', b); return;
+          case 'data_itemoflist': arg(b, 'INDEX'); listOp('ITEM', b); return;
+          case 'data_itemnumoflist': arg(b, 'ITEM'); listOp('INDEXOF', b); return;
+          case 'data_lengthoflist': listOp('LEN', b); return;
+          case 'data_listcontainsitem': arg(b, 'ITEM'); listOp('CONTAINS', b); return;
+          case 'argument_reporter_string_number': case 'argument_reporter_boolean': {
+            const k = procArgs ? procArgs.indexOf(b.fields.VALUE.value) : -1;
+            if (k < 0) { pushNum(0); return; }   // 定義の外（Scratch と同じく 0）
+            u8(PROC_OP.ARG); u8(k); return;
+          }
           case 'operator_not': arg(b, 'OPERAND'); op('NOT'); return;
           case 'operator_length': arg(b, 'STRING'); op('LENGTH'); return;
           case 'operator_round': arg(b, 'NUM'); op('ROUND'); return;
@@ -1536,9 +1885,12 @@
       };
       // 引数（＋決まった引数 tail）を積んで呼ぶ
       const callFn = (b, h) => {
+        for (const k of (h.head || [])) pushStr(k);
         for (const a of h.args) arg(b, a);
         for (const k of (h.tail || [])) pushStr(k);
-        op('CALL'); u8(h.fn); u8(h.args.length + (h.tail || []).length);
+        op('CALL'); u8(h.fn); u8((h.head || []).length + h.args.length + (h.tail || []).length);
+        // 「… 秒動かす」: 待ってから止める
+        if (h.after) { arg(b, h.after.wait); op('WAIT'); if (h.after.fn) callFn(b, h.after); }
       };
       const cond = (b, name) => { const inp = b.inputs && b.inputs[name]; if (inp && inp.block) expr(inp.block); else pushNum(0); };
       const stack = id => { while (id) { const b = B[id]; if (!b) return; stmt(b); id = b.next; } };
@@ -1569,7 +1921,21 @@
           }
           case 'control_stop': {
             const o = b.fields.STOP_OPTION.value;
+            if (o === 'this script' && procArgs) { u8(PROC_OP.PRET); return; }   // 自作ブロックの中: そのブロックから戻る（Scratch と同じ）
             op(o === 'all' ? 'STOP_ALL' : o === 'this script' ? 'END' : 'STOP_OTHERS'); return;
+          }
+          case 'data_addtolist': arg(b, 'ITEM'); listOp('ADD', b); return;
+          case 'data_deleteoflist': arg(b, 'INDEX'); listOp('DEL', b); return;
+          case 'data_deletealloflist': listOp('CLEAR', b); return;
+          case 'data_insertatlist': arg(b, 'ITEM'); arg(b, 'INDEX'); listOp('INSERT', b); return;
+          case 'data_replaceitemoflist': arg(b, 'INDEX'); arg(b, 'ITEM'); listOp('REPLACE', b); return;
+          case 'data_showvariable': case 'data_hidevariable': case 'data_showlist': case 'data_hidelist': return;   // ハブには表示がない（何もしない）
+          case 'procedures_call': {
+            const m = b.mutation || {};
+            const ids = parseJson(m.argumentids);
+            for (const aid of ids) arg(b, aid);
+            u8(PROC_OP.PCALL); procCalls.push({ at: hole(), proccode: m.proccode, op: b.opcode }); u8(ids.length);
+            return;
           }
           case 'event_broadcast': arg(b, 'BROADCAST_INPUT'); op('BCAST'); return;
           case 'event_broadcastandwait': arg(b, 'BROADCAST_INPUT'); op('BCAST_WAIT'); return;
@@ -1586,6 +1952,11 @@
         const b = B[id];
         if (!b.topLevel || b.shadow) continue;
         let type = 0, harg = 0, pred = 0xFFFFFFFF;
+        if (b.opcode === 'procedures_definition') {   // 自作ブロックの定義: ハットのあとでまとめて変換
+          const proto = protoOf(b);
+          if (proto && proto.mutation) procs.set(proto.mutation.proccode, { def: b, names: parseJson(proto.mutation.argumentnames), at: -1 });
+          continue;
+        }
         if (b.opcode === 'event_whenflagclicked') type = HAT.FLAG;
         else if (b.opcode === 'event_whenbroadcastreceived') { type = HAT.BCAST; harg = str(String(b.fields.BROADCAST_OPTION.value).toLowerCase()); }
         else if (b.opcode === 'evprimecomm_whenNetReceived') {
@@ -1607,6 +1978,18 @@
         op('END');
         hats.push({ type, arg: harg, pred, body });
       }
+      // 自作ブロックの定義（このスプライトの中で呼べる）。本体の終わりで戻る
+      for (const p of procs.values()) {
+        p.at = code.length;
+        procArgs = p.names;
+        stack(p.def.next);
+        u8(PROC_OP.PRET);
+        procArgs = null;
+      }
+      for (const c of procCalls) {
+        const p = procs.get(c.proccode);
+        if (p) patch(c.at, p.at); else bad(c.op, `自作ブロック「${String(c.proccode || '').replace(/ %[snb]/g, ' …')}」の定義が見つかりません`);
+      }
     }
     if (errors.size) return { errors: [...errors.entries()].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)) };
     if (!hats.length) return { errors: ['「旗が押されたとき」などのハットで始まるスクリプトがありません'] };
@@ -1615,17 +1998,22 @@
     const out = [];
     const w8 = v => out.push(v & 0xFF), w16 = v => { w8(v); w8(v >> 8); }, w32 = v => { w8(v); w8(v >>> 8); w8(v >>> 16); w8(v >>> 24); };
     const wstr = s => { const b = clipUtf8(s, 255); w8(b.length); out.push(...b); };
-    out.push(0x45, 0x56, 0x50, 0x31);   // EVP1
-    w16(vars.length);
-    for (const v of vars) {
+    out.push(0x45, 0x56, 0x50, lists.length ? 0x32 : 0x31);   // EVP1（リストがあれば EVP2）
+    const wval = v => {
       const n = typeof v === 'number' ? v : (String(v).trim() !== '' ? Number(v) : NaN);
       if (Number.isFinite(n)) { w8(0); const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, n, true); out.push(...b); }
       else { w8(1); wstr(v); }
+    };
+    w16(vars.length);
+    for (const v of vars) wval(v);
+    if (lists.length) {
+      w16(lists.length);
+      for (const L of lists) { const items = L.slice(0, 1000); w16(items.length); for (const v of items) wval(v); }
     }
     w16(strs.length); for (const s of strs) wstr(s);
     w16(hats.length); for (const h of hats) { w8(h.type); w16(h.arg); w32(h.pred); w32(h.body); }
     w32(code.length); out.push(...code);
-    return { bytes: new Uint8Array(out), hats: hats.length, vars: vars.length };
+    return { bytes: new Uint8Array(out), hats: hats.length, vars: vars.length, lists: lists.length };
   }
 
   function crc32(bytes) {
@@ -1635,7 +2023,14 @@
   }
 
   // 書き込み: [開始][データ × n][終わり] → そのままハブで動かす
-  async function downloadToHub(onProgress) {
+  // ハブに送る名前: UTF-8 で 48 バイトまで（文字の途中で切らない）。空なら「プログラム」
+  function hubProgName(title) {
+    const enc = new TextEncoder();
+    let name = String(title || '').trim() || 'プログラム';
+    while (enc.encode(name).length > 48) name = Array.from(name).slice(0, -1).join('');
+    return Array.from(enc.encode(name));
+  }
+  async function downloadToHub(onProgress, title) {
     if (!link.connected) return { ok: false, errors: ['ハブに接続してください'] };
     const vm = Scratch.vm;
     const r = compileProject(vm);
@@ -1644,7 +2039,7 @@
     const le32 = v => [v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, (v >>> 24) & 0xFF];
     vm.stopAll();
     await link.send(OP.PROG_STOP);
-    let res = await link.send(OP.PROG_BEGIN, [...le32(bytes.length), ...le32(crc)]);
+    let res = await link.send(OP.PROG_BEGIN, [...le32(bytes.length), ...le32(crc), ...hubProgName(title)]);
     if (res.status === 0x84) return { ok: false, errors: ['このハブのファームは書き込みに対応していません（0.8.0 以上が必要）'] };
     if (res.status !== ST.ACCEPTED) return { ok: false, errors: [`書き込みを始められませんでした（${res.status}）`] };
     const CHUNK = 52;   // MTU 64 − 3 − [seq][op][位置 4]
@@ -1663,13 +2058,16 @@
   const hub = new EVPrimeHub();
   // エディタの上の帯（メニューバー）の「接続／切断」ボタンから使う（editor/scratch-gui の evprime-connect.jsx）
   window.EVPrime = {
-    connect: () => hub.connect(),
-    disconnect: () => hub.disconnect(),
+    // つなぎ直したら「エディタで実行中」は解く（前に旗を押したままだと、ハットが勝手に反応していた）
+    connect: () => { pcSession = false; return hub.connect(); },
+    disconnect: () => { pcSession = false; return hub.disconnect(); },
     get connected() { return link.connected; },
     // メニューバーの「実行」: ハブで動いている書き込んだプログラムを止めてから、PC で緑の旗と同じように動かす
     run: async () => { if (link.connected) await link.send(OP.PROG_STOP); Scratch.vm.greenFlag(); },
+    // iPad でステージを隠しているときの「停止」（赤い停止と同じ）
+    stop: () => Scratch.vm.stopAll(),
     // メニューバーの「ハブに書き込む」: {ok, errors?, size?}
-    download: onProgress => downloadToHub(onProgress),
+    download: (onProgress, title) => downloadToHub(onProgress, title),
     compile: () => compileProject(Scratch.vm),   // 確かめる用
     get fw() { return link.connected && link.info ? link.info.fw : ''; },
   };

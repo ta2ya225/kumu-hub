@@ -334,3 +334,8 @@ $fade-out-distance: 15px;
     /* overridden by JS; this will be used if the browser can't understand that color */
     background-color: white;
 }
+
+/* KUMU HUB iPad: ステージ（右の列）を隠す（evprime-run.jsx の「ステージを隠す」） */
+:global(body.kumu-no-stage) .stage-and-target-wrapper {
+    display: none;
+}
